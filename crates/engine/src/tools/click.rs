@@ -24,8 +24,13 @@ impl Session {
         if matches!(self.tool.drag, Some(Drag::Move { moved: false, .. })) {
             self.tool.drag = None;
         }
-        // In the text being edited: select the word double-clicked.
+        // In the text being edited: an equation opens its editor; elsewhere, select the word.
         if self.place_caret(p, tol, false)?.is_some() {
+            if let Some((para, ch)) = self.equation_under(p)
+                && let Some(id) = self.active().and_then(|d| d.selection.text.as_ref()).map(|t| t.shape)
+            {
+                return self.execute("text.editEquation", &json!({"id": id, "para": para, "ch": ch}));
+            }
             return self.execute("text.selectWord", &json!({}));
         }
         match self.hit_test(p, tol) {
@@ -232,7 +237,7 @@ impl Session {
 
 impl Session {
     /// The equation (paragraph, character) drawn under slide point `p` in the text being edited.
-    pub(crate) fn equation_under(&self, p: Point) -> Option<(usize, usize)> {
+    pub fn equation_under(&self, p: Point) -> Option<(usize, usize)> {
         let st = self.active()?;
         let t = st.selection.text.as_ref()?;
         let (l, m) = crate::cmd::text::text_frame(st, t)?;

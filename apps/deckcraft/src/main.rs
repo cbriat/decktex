@@ -312,7 +312,8 @@ fn main() -> eframe::Result {
     if let Some(code) = deckcraft_engine::tex_worker_entry() {
         std::process::exit(if code == std::process::ExitCode::SUCCESS { 0 } else { 1 });
     }
-    deckcraft_engine::load_tex_fonts(false);
+    // Before the first frame: slides drawn before the fonts arrive would keep the fallback face.
+    deckcraft_engine::load_tex_fonts(true);
     let Some(arguments) = prepare_launch() else { return Ok(()) };
     let nightly = launch_profile::current().is_nightly();
     // Nightly session health: the record names this window's owner and survives an abnormal end.

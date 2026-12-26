@@ -317,6 +317,26 @@ pub(crate) fn pump(app: &mut SlideApp, ctx: &Context) {
         }
         for open in host.open_dialogs() {
             let Some(spec) = open.key.as_deref().and_then(form) else { continue };
+            // Cmd+Enter (Ctrl+Enter elsewhere) in an equation or LaTeX editor: what Done does.
+            let commit: Option<fn(&mut SlideApp, &craft::ui::patterns::form_dialogs::DialogFields) -> Result<(), String>> = match open.key.as_deref()
+            {
+                Some("equation") => Some(insert_forms::equation::commit),
+                Some("latex") => Some(insert_forms::latex::commit),
+                _ => None,
+            };
+            if let Some(commit) = commit
+                && host.stack().top() == Some(open.id)
+                && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter))
+            {
+                let fields = host.get_mut_by_id::<HostedParamDialog>(open.id).map(|d| d.fields().clone());
+                if let Some(fields) = fields
+                    && let Err(error) = commit(app, &fields)
+                {
+                    app.set_status(error);
+                }
+                host.close_by_id(open.id);
+                continue;
+            }
             let Some(dialog) = host.get_mut_by_id::<HostedParamDialog>(open.id) else { continue };
             if let Some(each_pass) = spec.each_pass {
                 each_pass(app, ctx, dialog);

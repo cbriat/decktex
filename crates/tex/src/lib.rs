@@ -231,7 +231,16 @@ pub fn latin_modern_fonts() -> Vec<std::path::PathBuf> {
     for root in roots {
         for sub in ["fonts/opentype/public/lm", "fonts/opentype/public/lm-math"] {
             if let Ok(entries) = std::fs::read_dir(root.join(sub)) {
-                out.extend(entries.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "otf")));
+                // The 10 pt designs, which LaTeX sets its text in; the other optical sizes would
+                // register under the same family and could stand in for them.
+                let wanted =
+                    |name: &str| ["lmroman10-", "lmsans10-", "lmmono10-"].iter().any(|p| name.starts_with(p)) || name == "latinmodern-math.otf";
+                out.extend(
+                    entries
+                        .flatten()
+                        .map(|e| e.path())
+                        .filter(|p| p.extension().is_some_and(|x| x == "otf") && p.file_name().and_then(|n| n.to_str()).is_some_and(wanted)),
+                );
             }
         }
     }
@@ -251,8 +260,10 @@ pub fn latin_modern_font_data() -> Vec<Vec<u8>> {
     latin_modern_fonts().into_iter().filter_map(|p| std::fs::read(p).ok()).collect()
 }
 
-/// The family DeckCraft's text takes in a LaTeX deck.
-pub const TEXT_FAMILY: &str = "Latin Modern Roman";
+/// LaTeX's serif text family (beamer's `\usefonttheme{serif}`).
+pub const SERIF_FAMILY: &str = "Latin Modern Roman";
+/// beamer's default text family.
+pub const SANS_FAMILY: &str = "Latin Modern Sans";
 
 /// The worker process's entry: call first in `main`. `Some(code)` means this process is a worker
 /// that has finished; exit with that code.

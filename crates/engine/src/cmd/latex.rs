@@ -23,7 +23,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "LaTeX Deck",
             ["Insert", "LaTeX"],
             None,
-            "{aspect?: \"16:9\"|\"16:10\"|\"4:3\" (beamer page size, default 16:9), preamble?: string}",
+            "{aspect?: \"16:9\"|\"16:10\"|\"4:3\" (beamer page size, default 16:9), font?: \"sans\"|\"serif\" (Latin Modern Sans as beamer, or Latin Modern Roman), preamble?: string}",
             always,
             setup
         ),
@@ -71,6 +71,12 @@ fn setup(s: &mut Session, p: &Value) -> Result<Value> {
         other => return Err(bad("latex.setup", format!("unknown aspect `{other}`: use 16:9, 16:10 or 4:3"))),
     };
     let preamble = str_param(p, "preamble").map(str::to_owned);
+    let family = match str_param(p, "font") {
+        None => None,
+        Some("sans") => Some(deckcraft_tex::SANS_FAMILY),
+        Some("serif") => Some(deckcraft_tex::SERIF_FAMILY),
+        Some(other) => return Err(bad("latex.setup", format!("unknown font `{other}`: use sans or serif"))),
+    };
     // Through the slide-size command, so masters, layouts and slides are scaled to the new page.
     s.execute("design.slideSize", &json!({"w": w * BP_PER_MM, "h": h * BP_PER_MM, "scale": "ensureFit"}))?;
     s.edit(|doc, _| {
@@ -78,11 +84,13 @@ fn setup(s: &mut Session, p: &Value) -> Result<Value> {
         if let Some(pre) = preamble {
             deck.preamble = pre;
         }
-        // Text in LaTeX's own fonts, as in beamer with the serif font theme.
-        for m in &mut doc.masters {
-            let m = std::sync::Arc::make_mut(m);
-            m.theme.fonts.major.latin = deckcraft_tex::TEXT_FAMILY.to_owned();
-            m.theme.fonts.minor.latin = deckcraft_tex::TEXT_FAMILY.to_owned();
+        // Text in LaTeX's fonts when asked: beamer's sans serif or LaTeX's serif.
+        if let Some(family) = family {
+            for m in &mut doc.masters {
+                let m = std::sync::Arc::make_mut(m);
+                m.theme.fonts.major.latin = family.to_owned();
+                m.theme.fonts.minor.latin = family.to_owned();
+            }
         }
         Ok(json!({"width": doc.slide_size.width, "height": doc.slide_size.height}))
     })
@@ -369,8 +377,8 @@ fn insert_equation(s: &mut Session, p: &Value) -> Result<Value> {
 fn display_paragraph(par: &mut deckcraft_model::text::Paragraph, display: bool) {
     use deckcraft_model::text::Spacing;
     par.props.align = display.then_some(Align::Center);
-    par.props.space_before = display.then_some(Spacing::Pct(30.0));
-    par.props.space_after = display.then_some(Spacing::Pct(30.0));
+    par.props.space_before = display.then_some(Spacing::Pct(0.3));
+    par.props.space_after = display.then_some(Spacing::Pct(0.3));
 }
 
 fn location(p: &Value, cmd: &str) -> Result<(deckcraft_model::ShapeId, usize, usize)> {
@@ -442,4 +450,100 @@ fn edit_equation(s: &mut Session, p: &Value) -> Result<Value> {
     let (id, para, ch) = location(p, "text.editEquation")?;
     s.ui_requests.push(crate::UiRequest::Dialog { id: "equation".into(), params: json!({"id": id, "para": para, "ch": ch}) });
     Ok(Value::Null)
+}
+
+/// When the character just typed at `ch` closes `$…$` or `$$…$$` in paragraph `p`'s plain text:
+/// the character range it spans (`start..ch`), its LaTeX and whether it is displayed. Not across
+/// an equation, a field or a line break; `\$` is a dollar sign. `$` right after the opening `$`
+/// or before the closing one must not be a space, and the formula must not be empty, so prices
+/// ("$5 and $10") stay text; `$$` with nothing before it is the opening of a display.
+pub(crate) fn dollar_span(p: &deckcraft_model::text::Paragraph, ch: usize) -> Option<(usize, usize, String, bool)> {
+    let chars: Vec<char> = p.text().chars().take(ch).collect();
+    if chars.len() != ch || ch < 3 || chars[ch - 1] != '$' {
+        return None;
+    }
+    let barrier = |c: char| c == '\u{FFFC}' || c == '\u{b}';
+    let dollar = |i: usize| chars.get(i) == Some(&'$') && (i == 0 || chars[i - 1] != '\\');
+    if !dollar(ch - 1) {
+        return None;
+    }
+    let text = |a: usize, b: usize| chars[a..b].iter().collect::<String>();
+    if ch >= 2 && dollar(ch - 2) {
+        // A closing `$$`: find its opening `$$`.
+        let mut i = ch.checked_sub(3)?;
+        loop {
+            if barrier(chars[i]) {
+                return None;
+            }
+            if i >= 1 && dollar(i) && dollar(i - 1) {
+                let body = text(i + 1, ch - 2);
+                return (!body.trim().is_empty()).then(|| (i - 1, ch, body.trim().to_owned(), true));
+            }
+            i = i.checked_sub(1)?;
+        }
+    }
+    // A closing `$`: find its opening `$`.
+    let mut i = ch.checked_sub(2)?;
+    loop {
+        if barrier(chars[i]) {
+            return None;
+        }
+        if dollar(i) {
+            // `$$x$` is a display being typed, not an inline formula.
+            if i >= 1 && dollar(i - 1) {
+                return None;
+            }
+            let body = text(i + 1, ch - 1);
+            let ok = !body.is_empty() && !body.starts_with(char::is_whitespace) && !body.ends_with(char::is_whitespace);
+            return ok.then_some((i, ch, body, false));
+        }
+        i = i.checked_sub(1)?;
+    }
+}
+
+/// After a `$` is typed: turn the `$…$` or `$$…$$` it closes into an equation. `true` when it did.
+pub(crate) fn dollar_to_equation(s: &mut Session) -> Result<bool> {
+    let Some(t) = s.doc()?.selection.text.clone() else { return Ok(false) };
+    if t.anchor != t.caret {
+        return Ok(false);
+    }
+    let found = {
+        let st = s.doc()?;
+        super::text::body_of(st, &t).and_then(|b| b.paragraphs.get(t.caret.0)).and_then(|p| dollar_span(p, t.caret.1))
+    };
+    let Some((start, end, latex, display)) = found else { return Ok(false) };
+    let para = t.caret.0;
+    super::text::edit_text(s, move |body, t| {
+        let at = ed::delete(body, (para, start), (para, end));
+        t.anchor = at;
+        t.caret = at;
+    })?;
+    s.execute("text.insertEquation", &json!({"latex": latex, "display": display}))?;
+    Ok(true)
+}
+
+#[cfg(test)]
+mod dollar_tests {
+    use super::dollar_span;
+    use deckcraft_model::text::{Paragraph, Run};
+
+    fn span(s: &str) -> Option<(usize, usize, String, bool)> {
+        let p = Paragraph { runs: vec![Run::new(s)], ..Default::default() };
+        dollar_span(&p, s.chars().count())
+    }
+
+    #[test]
+    fn a_closing_dollar_makes_an_inline_equation() {
+        assert_eq!(span("so $x^2$"), Some((3, 8, "x^2".into(), false)));
+        assert_eq!(span("so $$\\int f$$"), Some((3, 13, "\\int f".into(), true)));
+    }
+
+    #[test]
+    fn dollars_that_are_not_formulas_stay_text() {
+        assert_eq!(span("costs $5 and $"), None, "a space before the closing dollar");
+        assert_eq!(span("$ x$"), None, "a space after the opening dollar");
+        assert_eq!(span("so $$"), None, "the opening of a display");
+        assert_eq!(span("so $$x$"), None, "a display being typed");
+        assert_eq!(span("a \\$5 b$"), None, "an escaped dollar opens nothing");
+    }
 }

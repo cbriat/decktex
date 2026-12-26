@@ -84,6 +84,11 @@ pub(crate) fn insert_text(s: &mut Session, text: &str, props: Option<RunProps>) 
         }
     };
     let pos = replace_selection(s, &text, props)?;
+    // A typed `$` that closes `$…$` or `$$…$$` makes it an equation.
+    if text == "$" && crate::cmd::latex::dollar_to_equation(s)? {
+        let pos = s.doc()?.selection.text.as_ref().map_or(pos, |t| t.caret);
+        return Ok(json!({"caret": [pos.0, pos.1]}));
+    }
     autocorrect(s, text.chars().count() == 1)?;
     // AutoCorrect can move the caret: a replaced word, or a list lead it removed.
     let pos = s.doc()?.selection.text.as_ref().map_or(pos, |t| t.caret);

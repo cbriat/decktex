@@ -149,6 +149,12 @@ pub(super) fn autocorrect(s: &mut Session, typing: bool) -> Result<()> {
     let Some(t) = st.selection.text.clone() else { return Ok(()) };
     let Some(body) = body_of(st, &t) else { return Ok(()) };
     let line: Vec<char> = body.paragraphs.get(t.caret.0).map(|p| p.text().chars().collect()).unwrap_or_default();
+    // Text right after a displayed equation goes on with its sentence, as in LaTeX.
+    let after_display = t.caret.0 > 0
+        && body
+            .paragraphs
+            .get(t.caret.0 - 1)
+            .is_some_and(|p| p.runs.iter().any(|r| matches!(r.kind, deckcraft_model::text::RunKind::Equation { display: true, .. })));
     let end = t.caret.1;
     if end == 0 || !line.get(end - 1).is_some_and(|c| c.is_whitespace() || ".,;:!?".contains(*c)) {
         return Ok(());
@@ -178,7 +184,7 @@ pub(super) fn autocorrect(s: &mut Session, typing: bool) -> Result<()> {
         }
     }
     let before = line.get(..start).map(|b| b.iter().rev().find(|c| !c.is_whitespace()).copied()).unwrap_or(None);
-    let sentence_start = before.is_none_or(|c| ".!?".contains(c));
+    let sentence_start = before.is_none_or(|c| ".!?".contains(c)) && !(before.is_none() && after_display);
     // "word..." becomes "word…", the word corrected too.
     let ellipsis = word.chars().count() > 3 && word.ends_with("...") && replacement(&s.prefs, "...").is_some();
     let rep = if ellipsis {

@@ -9931,3 +9931,146 @@ fn insert_smartart_answers_the_generated_shape_ids() {
     assert!(!kids.is_empty(), "{r}");
     assert_eq!(r["ids"], json!(kids), "{r}");
 }
+
+#[test]
+fn double_click_on_an_equation_opens_its_editor_while_editing_the_text() {
+    let mut s = session();
+    s.execute("insert.textBox", &json!({"rect": [100.0, 100.0, 400.0, 60.0]})).unwrap();
+    for c in "Here $x^2+y^2$ is a circle.".chars() {
+        s.execute("text.insert", &json!({"text": c.to_string()})).unwrap();
+    }
+    let st = s.doc().unwrap();
+    let t = st.selection.text.clone().unwrap();
+    let (l, m) = crate::cmd::text::text_frame(st, &t).unwrap();
+    let eq = l.equations.first().cloned().expect("the typed $…$ is an equation in the layout");
+    let mid = m * deckcraft_geom::Point::new(eq.x + eq.width / 2.0, eq.baseline - eq.height / 2.0);
+    s.ui_requests.clear();
+    let ev = |kind, x, y| PointerEvent { kind, x, y, mods: Mods::default(), tol: 3.0, pressure: None };
+    s.pointer(ev(PointerKind::DoubleClick, mid.x, mid.y)).unwrap();
+    let opened = s.ui_requests.iter().any(|r| matches!(r, crate::UiRequest::Dialog { id, .. } if id == "equation"));
+    assert!(opened, "requests: {:?}", s.ui_requests);
+}
+
+#[test]
+fn a_real_double_click_on_an_equation_opens_its_editor() {
+    // As the window sends it: press, release, press, release, then the double-click.
+    for editing in [true, false] {
+        let mut s = session();
+        let id = s.execute("insert.textBox", &json!({"rect": [100.0, 100.0, 400.0, 60.0]})).unwrap()["id"].clone();
+        for c in "Here $x^2+y^2$ is a circle.".chars() {
+            s.execute("text.insert", &json!({"text": c.to_string()})).unwrap();
+        }
+        let st = s.doc().unwrap();
+        let t = st.selection.text.clone().unwrap();
+        let (l, m) = crate::cmd::text::text_frame(st, &t).unwrap();
+        let eq = l.equations.first().cloned().unwrap();
+        let p = m * deckcraft_geom::Point::new(eq.x + eq.width / 2.0, eq.baseline - eq.height / 2.0);
+        if !editing {
+            s.execute("text.exit", &json!({})).unwrap();
+            s.execute("edit.select", &json!({"ids": [id]})).unwrap();
+        }
+        s.ui_requests.clear();
+        let ev = |kind| PointerEvent { kind, x: p.x, y: p.y, mods: Mods::default(), tol: 3.0, pressure: None };
+        for kind in [PointerKind::Down, PointerKind::Up, PointerKind::Down, PointerKind::Up, PointerKind::DoubleClick] {
+            s.pointer(ev(kind)).unwrap();
+        }
+        let opened = s.ui_requests.iter().any(|r| matches!(r, crate::UiRequest::Dialog { id, .. } if id == "equation"));
+        assert!(opened, "editing: {editing}; requests: {:?}; selection: {:?}", s.ui_requests, s.doc().unwrap().selection.text);
+    }
+}
+
+#[test]
+fn double_click_opens_an_equation_typed_in_a_placeholder() {
+    let mut s = session();
+    // The title slide's subtitle placeholder, as a new deck has it.
+    let st = s.doc().unwrap();
+    let sub = st.doc.slides[0]
+        .shapes
+        .iter()
+        .find(|sh| sh.ph.as_ref().is_some_and(|p| format!("{:?}", p.kind).contains("SubTitle")))
+        .map(|sh| sh.id.0)
+        .unwrap();
+    s.execute("text.edit", &json!({"id": sub})).unwrap();
+    for c in "Test $x^2+y^2=1$".chars() {
+        s.execute("text.insert", &json!({"text": c.to_string()})).unwrap();
+    }
+    let st = s.doc().unwrap();
+    let t = st.selection.text.clone().unwrap();
+    let (l, m) = crate::cmd::text::text_frame(st, &t).unwrap();
+    let eq = l.equations.first().cloned().expect("an equation in the layout");
+    let p = m * deckcraft_geom::Point::new(eq.x + eq.width / 2.0, eq.baseline - eq.height / 2.0);
+    s.execute("text.exit", &json!({})).unwrap();
+    s.ui_requests.clear();
+    let ev = |kind| PointerEvent { kind, x: p.x, y: p.y, mods: Mods::default(), tol: 3.0, pressure: None };
+    for kind in [PointerKind::Down, PointerKind::Up, PointerKind::Down, PointerKind::Up, PointerKind::DoubleClick] {
+        s.pointer(ev(kind)).unwrap();
+    }
+    let opened = s.ui_requests.iter().any(|r| matches!(r, crate::UiRequest::Dialog { id, .. } if id == "equation"));
+    assert!(opened, "requests: {:?}; selection: {:?}; eq at {p:?}", s.ui_requests, s.doc().unwrap().selection.text);
+}
+
+#[test]
+fn a_double_click_opens_an_equation_in_a_placeholder_placed_by_its_layout() {
+    // The subtitle keeps the layout's place (no box of its own) and holds "Test " and an equation.
+    let mut s = session();
+    let sub = s.doc().unwrap().doc.slides[0]
+        .shapes
+        .iter()
+        .find(|sh| sh.ph.as_ref().is_some_and(|p| format!("{:?}", p.kind).contains("SubTitle")))
+        .map(|sh| sh.id)
+        .unwrap();
+    s.edit(|doc, _| {
+        let slide = std::sync::Arc::make_mut(&mut doc.slides[0]);
+        let sh = slide.shapes.iter_mut().find(|sh| sh.id == sub).unwrap();
+        assert!(sh.xfrm.is_none(), "placed by its layout");
+        let eq = deckcraft_model::Run {
+            text: "x^2+y^2=1".into(),
+            props: Default::default(),
+            kind: deckcraft_model::text::RunKind::Equation { latex: "x^2+y^2=1".into(), display: false },
+        };
+        sh.text.get_or_insert_with(Default::default).paragraphs =
+            vec![deckcraft_model::Paragraph { runs: vec![deckcraft_model::Run::new("Test "), eq], ..Default::default() }];
+        Ok(())
+    })
+    .unwrap();
+    // Where the equation is drawn, from the slide's own rendering path.
+    s.execute("text.edit", &json!({"id": sub.0})).unwrap();
+    let st = s.doc().unwrap();
+    let (l, m) = crate::cmd::text::text_frame(st, st.selection.text.as_ref().unwrap()).unwrap();
+    let eq = l.equations.first().cloned().unwrap();
+    let p = m * deckcraft_geom::Point::new(eq.x + eq.width / 2.0, eq.baseline - eq.height / 2.0);
+    s.execute("text.exit", &json!({})).unwrap();
+    s.execute("edit.select", &json!({"ids": []})).unwrap();
+    s.ui_requests.clear();
+    let ev = |kind| PointerEvent { kind, x: p.x, y: p.y, mods: Mods::default(), tol: 3.0, pressure: None };
+    for kind in [PointerKind::Down, PointerKind::Up, PointerKind::Down, PointerKind::Up, PointerKind::DoubleClick] {
+        s.pointer(ev(kind)).unwrap();
+    }
+    let opened = s.ui_requests.iter().any(|r| matches!(r, crate::UiRequest::Dialog { id, .. } if id == "equation"));
+    assert!(
+        opened,
+        "at {p:?}: requests {:?}; text {:?}; shapes {:?}",
+        s.ui_requests,
+        s.doc().unwrap().selection.text,
+        s.doc().unwrap().selection.shapes
+    );
+}
+
+#[test]
+fn a_single_click_on_an_equation_only_places_the_caret() {
+    let mut s = session();
+    s.execute("insert.textBox", &json!({"rect": [100.0, 100.0, 400.0, 60.0]})).unwrap();
+    for c in "Here $x^2+y^2$ is a circle.".chars() {
+        s.execute("text.insert", &json!({"text": c.to_string()})).unwrap();
+    }
+    let st = s.doc().unwrap();
+    let (l, m) = crate::cmd::text::text_frame(st, st.selection.text.as_ref().unwrap()).unwrap();
+    let eq = l.equations.first().cloned().unwrap();
+    let p = m * deckcraft_geom::Point::new(eq.x + eq.width / 2.0, eq.baseline - eq.height / 2.0);
+    s.ui_requests.clear();
+    let ev = |kind| PointerEvent { kind, x: p.x, y: p.y, mods: Mods::default(), tol: 3.0, pressure: None };
+    s.pointer(ev(PointerKind::Down)).unwrap();
+    s.pointer(ev(PointerKind::Up)).unwrap();
+    assert!(s.ui_requests.is_empty(), "a single click opens nothing: {:?}", s.ui_requests);
+    assert!(s.doc().unwrap().selection.text.is_some(), "the text is still edited");
+}

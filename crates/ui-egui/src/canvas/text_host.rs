@@ -404,6 +404,7 @@ pub(crate) fn show_editor(app: &mut crate::SlideApp, ui: &mut Ui, space: &Canvas
         app.set_status(error.to_string());
         return None;
     }
+    let shape = target.shape;
     let mut host = EngineTextHost::new(&mut app.session, target);
     let bounds = host.bounds(space)?;
     let mut selection = host.offsets.selection(&host.target);
@@ -431,8 +432,33 @@ pub(crate) fn show_editor(app: &mut crate::SlideApp, ui: &mut Ui, space: &Canvas
             }
             Err(error) => app.set_status(error.to_string()),
         }
+    } else {
+        open_clicked_equation(app, ui, space, bounds, shape);
     }
     Some(output)
+}
+
+/// A double-click on an equation in the text being edited opens the equation's editor, with the
+/// caret put before it; the text editor's own double-click (a word or the line selected) does
+/// not apply to it.
+fn open_clicked_equation(app: &mut crate::SlideApp, ui: &Ui, space: &CanvasSpace, bounds: Rect, shape: deckcraft_model::ShapeId) {
+    let click = ui.input(|i| if i.pointer.button_double_clicked(egui::PointerButton::Primary) { i.pointer.interact_pos() } else { None });
+    let Some(pos) = click.filter(|p| bounds.contains(*p)) else { return };
+    let at = space.view.to_doc(pos);
+    let Some((para, ch)) = app.session.equation_under(deckcraft_geom::Point::new(at.x, at.y)) else { return };
+    let placed = app.session.select(|_, sel| {
+        if let Some(t) = sel.text.as_mut() {
+            t.anchor = (para, ch);
+            t.caret = (para, ch);
+        }
+    });
+    if let Err(error) = placed {
+        app.set_status(error.to_string());
+        return;
+    }
+    if let Err(error) = app.run("text.editEquation", serde_json::json!({"id": shape.0, "para": para, "ch": ch})) {
+        app.set_status(error);
+    }
 }
 
 /// Publishes the input method for the one selected shape while the slide has the keyboard and no editor focus owns it:

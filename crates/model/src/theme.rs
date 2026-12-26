@@ -197,8 +197,8 @@ pub fn builtin_themes() -> Vec<Theme> {
                 "DeckCraft",
                 ["000000", "FFFFFF", "1E2B3C", "EDEBE7", "2E6FD8", "F26B1D", "2EA36F", "8A5CD8", "D83F6B", "E3B21C", "2E6FD8", "7A5BA6"],
             ),
-            "Inter",
-            "Inter",
+            "Latin Modern Sans",
+            "Latin Modern Sans",
         ),
         t(
             "Harbor",
@@ -294,6 +294,8 @@ pub fn builtin_font_schemes() -> Vec<FontScheme> {
         minor: FontSet { latin: minor.into(), ..Default::default() },
     };
     vec![
+        f("LaTeX Sans", "Latin Modern Sans", "Latin Modern Sans"),
+        f("LaTeX Serif", "Latin Modern Roman", "Latin Modern Roman"),
         f("Inter", "Inter", "Inter"),
         f("Classic", "Merriweather", "Open Sans"),
         f("Geometric", "Montserrat", "Lato"),

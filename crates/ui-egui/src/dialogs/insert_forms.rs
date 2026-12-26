@@ -299,9 +299,15 @@ pub(crate) mod equation {
     }
 
     pub(crate) fn finish(app: &mut SlideApp, result: &ParamResult, _: &mut DialogHost) -> Result<(), String> {
-        let Some(at) = place(&result.fields) else { return Ok(()) };
-        let latex = result.fields.text("latex").unwrap_or_default().to_owned();
-        let display = result.fields.bool("display").unwrap_or(false);
+        commit(app, &result.fields)
+    }
+
+    /// What Done does: apply the editor's LaTeX and style to the equation (also Cmd+Enter).
+    pub(crate) fn commit(app: &mut SlideApp, fields: &DialogFields) -> Result<(), String> {
+        let Some(at) = place(fields) else { return Ok(()) };
+        // A newline the shortcut may have typed is a space in mathematics: drop it at the end.
+        let latex = fields.text("latex").unwrap_or_default().trim_end().to_owned();
+        let display = fields.bool("display").unwrap_or(false);
         if let Some((have, have_display, _)) = current(app, at)
             && (have != latex || have_display != display)
         {
@@ -471,9 +477,14 @@ pub(crate) mod latex {
     }
 
     pub(crate) fn finish(app: &mut SlideApp, result: &ParamResult, _: &mut DialogHost) -> Result<(), String> {
-        let Some(id) = shape_id(&result.fields) else { return Ok(()) };
-        let source = result.fields.text("source").unwrap_or_default().to_owned();
-        let size = result.fields.number("size").unwrap_or(11.0);
+        commit(app, &result.fields)
+    }
+
+    /// What Done does: apply the editor's source and size to the box (also Cmd+Enter).
+    pub(crate) fn commit(app: &mut SlideApp, fields: &DialogFields) -> Result<(), String> {
+        let Some(id) = shape_id(fields) else { return Ok(()) };
+        let source = fields.text("source").unwrap_or_default().trim_end().to_owned();
+        let size = fields.number("size").unwrap_or(11.0);
         if let Some((have, have_size)) = current(app, id) {
             apply(app, id, &source, size, have != source, (size - have_size).abs() >= 1e-9);
         }
