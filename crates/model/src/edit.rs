@@ -247,7 +247,7 @@ pub fn text_range(body: &TextBody, a: Pos, b: Pos) -> String {
 /// A formatted copy of the range.
 pub fn slice(body: &TextBody, a: Pos, b: Pos) -> TextBody {
     let (s, e) = order(clamp(body, a), clamp(body, b));
-    let mut out = TextBody { body: body.body.clone(), list_style: body.list_style.clone(), paragraphs: vec![] };
+    let mut out = TextBody { latex: None, body: body.body.clone(), list_style: body.list_style.clone(), paragraphs: vec![] };
     for pi in s.0..=e.0 {
         let Some(p) = body.paragraphs.get(pi) else { continue };
         let mut p = p.clone();

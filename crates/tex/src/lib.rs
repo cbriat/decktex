@@ -1,0 +1,186 @@
+//! DeckCraft's LaTeX text boxes.
+//!
+//! A text box whose [`TextBody::latex`](deckcraft_model::TextBody::latex) is set is typeset by
+//! TeX (retex) as a whole: its paragraphs, mathematics, numbering and references. DeckCraft owns
+//! the box's place, width and size; TeX owns everything inside it.
+//!
+//! The deck's boxes are typeset together, in slide order, in one document ([`document`]), by a
+//! background service ([`request`]) that keeps the last result of every box. Drawing code asks
+//! for a box with [`lookup`]: it gets the result of the box's current source, or the previous
+//! result while the new one is being typeset (so the slide does not flicker), and the messages
+//! TeX gave. [`generation`] changes whenever results arrive, for caches of drawn slides.
+//!
+//! On the desktop the engine runs in a worker process: the application's own executable, started
+//! again, which must call [`worker_entry`] first in `main`. The browser build has no engine yet
+//! and says so in every box's messages.
+
+#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
+#![forbid(unsafe_code)]
+
+pub mod document;
+pub mod vector;
+
+#[cfg(not(target_arch = "wasm32"))]
+mod service;
+#[cfg(target_arch = "wasm32")]
+#[path = "service_wasm.rs"]
+mod service;
+
+use std::hash::{Hash, Hasher};
+use std::sync::Arc;
+use std::time::Duration;
+
+use deckcraft_model::{LatexText, Presentation, Shape};
+
+pub use document::{BoxSpec, DEFAULT_PREAMBLE, TEX_PT_PER_BP};
+pub use vector::{TexBox, TexItem, TexPaint};
+
+/// A box's default text insets, in PostScript points (as DrawingML's: 7.2 left and right, 3.6 top
+/// and bottom).
+const INSET_LR: f64 = 7.2;
+const INSET_TB: f64 = 3.6;
+
+/// Where a LaTeX box's text area starts in the shape (its left and top insets) and how wide it is,
+/// in PostScript points. Typesetting and drawing both use this, so TeX's line width is the width
+/// the box is drawn at.
+pub fn text_area(shape: &Shape) -> Option<(f64, f64, f64)> {
+    let body = shape.text.as_ref()?;
+    body.latex.as_ref()?;
+    let x = shape.xfrm.as_ref()?;
+    let bp = &body.body;
+    let l = bp.inset_l.unwrap_or(INSET_LR);
+    let r = bp.inset_r.unwrap_or(INSET_LR);
+    let t = bp.inset_t.unwrap_or(INSET_TB);
+    Some((l, t, (x.w - l - r).max(1.0)))
+}
+
+/// The vertical space a box's insets take, in PostScript points.
+pub fn vertical_insets(shape: &Shape) -> f64 {
+    let Some(body) = shape.text.as_ref() else { return 2.0 * INSET_TB };
+    body.body.inset_t.unwrap_or(INSET_TB) + body.body.inset_b.unwrap_or(INSET_TB)
+}
+
+/// What identifies a box's typeset result apart from the rest of the deck: its source, size and
+/// width. The deck's preamble is tracked by the service.
+pub fn box_key(latex: &LatexText, width_bp: f64) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    latex.source.hash(&mut h);
+    latex.size().to_bits().hash(&mut h);
+    // Widths that round to the same 1/100 pt typeset the same.
+    ((width_bp * 100.0).round() as i64).hash(&mut h);
+    h.finish()
+}
+
+/// The deck's preamble, or the default one.
+pub fn preamble(deck: &Presentation) -> &str {
+    match &deck.latex {
+        Some(l) if !l.preamble.trim().is_empty() => &l.preamble,
+        _ => DEFAULT_PREAMBLE,
+    }
+}
+
+/// Every LaTeX box of the deck in typesetting order: slides in order, shapes back to front.
+pub fn boxes(deck: &Presentation) -> Vec<BoxSpec> {
+    let mut out = Vec::new();
+    for slide in &deck.slides {
+        deckcraft_model::walk(&slide.shapes, &mut |s, _| {
+            if let (Some(latex), Some((_, _, width_bp))) = (s.text.as_ref().and_then(|b| b.latex.as_ref()), text_area(s)) {
+                out.push(BoxSpec { shape: s.id.0, source: latex.source.clone(), width_bp, size_pt: latex.size() });
+            }
+        });
+    }
+    out
+}
+
+/// A message TeX gave about a box.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Message {
+    pub error: bool,
+    /// The line in the box's source, from 1.
+    pub line: Option<u32>,
+    pub text: String,
+}
+
+/// What [`lookup`] knows about a box.
+#[derive(Clone, Debug)]
+pub enum Lookup {
+    /// Typeset from its current source.
+    Current(Arc<TexBox>, Arc<[Message]>),
+    /// Typeset from an earlier source; the current one is on its way.
+    Previous(Arc<TexBox>, Arc<[Message]>),
+    /// Not typeset yet.
+    Pending,
+    /// Its current source did not typeset: the last good result, if any, and why.
+    Failed(Option<Arc<TexBox>>, Arc<[Message]>),
+}
+
+impl Lookup {
+    pub fn tex(&self) -> Option<&Arc<TexBox>> {
+        match self {
+            Lookup::Current(t, _) | Lookup::Previous(t, _) | Lookup::Failed(Some(t), _) => Some(t),
+            _ => None,
+        }
+    }
+    pub fn messages(&self) -> &[Message] {
+        match self {
+            Lookup::Current(_, m) | Lookup::Previous(_, m) | Lookup::Failed(_, m) => m,
+            Lookup::Pending => &[],
+        }
+    }
+}
+
+/// Ask for the deck's boxes to be typeset. Cheap when nothing changed since the last request;
+/// otherwise the document is handed to the background service, replacing a request it has not
+/// finished.
+pub fn request(deck: &Presentation) {
+    let boxes = boxes(deck);
+    if boxes.is_empty() {
+        return;
+    }
+    let preamble = preamble(deck).to_owned();
+    service::request(preamble, boxes);
+}
+
+/// The result for the box of shape `shape` whose current source, size and width give `key`
+/// ([`box_key`]).
+pub fn lookup(shape: u32, key: u64) -> Lookup {
+    service::lookup(shape, key)
+}
+
+/// The result for a LaTeX box shape, or `None` for a shape that is not one.
+pub fn lookup_shape(shape: &Shape) -> Option<Lookup> {
+    let latex = shape.text.as_ref()?.latex.as_ref()?;
+    let (_, _, width) = text_area(shape)?;
+    Some(lookup(shape.id.0, box_key(latex, width)))
+}
+
+/// The messages of the last typesetting of a box, whatever its source then.
+pub fn messages(shape: u32) -> Option<Arc<[Message]>> {
+    service::messages(shape)
+}
+
+/// Whether the service is typesetting or has a request waiting.
+pub fn busy() -> bool {
+    service::busy()
+}
+
+/// Changes whenever new results arrive.
+pub fn generation() -> u64 {
+    service::generation()
+}
+
+/// Wait until the service has nothing left to typeset, at most `timeout`. `true` when idle.
+pub fn wait_idle(timeout: Duration) -> bool {
+    service::wait_idle(timeout)
+}
+
+/// Called (from the service's thread) whenever new results arrive, e.g. to repaint a window.
+pub fn set_notify(f: impl Fn() + Send + Sync + 'static) {
+    service::set_notify(Arc::new(f));
+}
+
+/// The worker process's entry: call first in `main`. `Some(code)` means this process is a worker
+/// that has finished; exit with that code.
+pub fn worker_entry() -> Option<std::process::ExitCode> {
+    service::worker_entry()
+}

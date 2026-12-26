@@ -32,6 +32,10 @@ impl Session {
             Some(Hit::Shape { id, .. }) => {
                 let st = self.doc()?;
                 let Some(sh) = st.shape(id).cloned() else { return Ok(Value::Null) };
+                // A LaTeX box's text is TeX's: it opens the LaTeX editor, not the text caret.
+                if sh.text.as_ref().is_some_and(|b| b.latex.is_some()) {
+                    return self.execute("latex.edit", &json!({"id": id}));
+                }
                 match &sh.kind {
                     ShapeKind::Table(_) | ShapeKind::Shape | ShapeKind::Connector { .. } if !sh.is_line() => {
                         // Caret at the double-click (in a table, in the clicked cell), then select

@@ -1,0 +1,40 @@
+//! The browser build has no TeX engine yet: every box says so.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use crate::{BoxSpec, Lookup, Message};
+
+pub(crate) fn request(_preamble: String, _boxes: Vec<BoxSpec>) {}
+
+pub(crate) fn lookup(_shape: u32, _key: u64) -> Lookup {
+    Lookup::Failed(
+        None,
+        Arc::from(vec![Message { error: true, line: None, text: "LaTeX boxes are not typeset in the browser version yet.".to_owned() }]),
+    )
+}
+
+pub(crate) fn messages(_shape: u32) -> Option<Arc<[Message]>> {
+    match lookup(0, 0) {
+        Lookup::Failed(_, m) => Some(m),
+        _ => None,
+    }
+}
+
+pub(crate) fn busy() -> bool {
+    false
+}
+
+pub(crate) fn generation() -> u64 {
+    0
+}
+
+pub(crate) fn wait_idle(_timeout: Duration) -> bool {
+    true
+}
+
+pub(crate) fn set_notify(_f: Arc<dyn Fn() + Send + Sync>) {}
+
+pub(crate) fn worker_entry() -> Option<std::process::ExitCode> {
+    None
+}

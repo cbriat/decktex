@@ -32,7 +32,7 @@ pub use bidi::{first_strong_is_rtl, is_rtl_script};
 pub use chart::Chart;
 pub use style::{ColorBase, ColorRef, Effects, Fill, Line, ShapeStyle};
 pub use table::{Cell, Table};
-pub use text::{Paragraph, Run, RunProps, TextBody};
+pub use text::{LatexText, Paragraph, Run, RunProps, TextBody};
 pub use theme::Theme;
 
 pub(crate) fn yes() -> bool {
@@ -1026,6 +1026,18 @@ pub struct Presentation {
     /// Unmodelled presentation-level XML kept for round-trip.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub raw_ext: Option<String>,
+    /// The LaTeX settings of a deck whose text boxes TeX typesets.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub latex: Option<LatexDeck>,
+}
+
+/// The LaTeX settings shared by every LaTeX text box of a deck.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct LatexDeck {
+    /// What goes before `\begin{document}`: `\documentclass`, packages, fonts, macros. Empty means
+    /// the default preamble of the typesetting crate.
+    pub preamble: String,
 }
 
 /// A drawing guide: a vertical line at `pos` points from the slide's left edge, or a horizontal

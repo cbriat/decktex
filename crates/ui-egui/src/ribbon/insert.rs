@@ -182,6 +182,15 @@ pub(crate) fn insert(app: &mut SlideApp, row: &mut RibbonRow<'_>) {
             .arrangement(Arrangement::Stacked)
             .show(ui);
     });
+    row.group(RibbonGroup::new("latex", tl!("LaTeX"), Icon::Equation.id().into()), |ui| {
+        Button::command("latex.insertBox").label(tl!("LaTeX Box")).icon(Icon::Equation.id()).arrangement(Arrangement::Stacked).show(ui);
+        Button::command(CommandRef::with_params("latex.setup", json!({"aspect": "16:9"})))
+            .label(tl!("Beamer Page"))
+            .icon(Icon::SlideSize.id())
+            .arrangement(Arrangement::Stacked)
+            .show(ui);
+        Button::command("latex.editPreamble").label(tl!("Preamble")).icon(Icon::TextBox.id()).arrangement(Arrangement::Stacked).show(ui);
+    });
     row.group(RibbonGroup::new("text", tl!("Text"), Icon::TextBox.id().into()), |ui| {
         Button::command("insert.textBox").icon(Icon::TextBox.id()).arrangement(Arrangement::Stacked).show(ui);
         Button::command(CommandRef::with_params("app.dialog", json!({"id": "headerFooter"})))

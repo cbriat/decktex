@@ -132,6 +132,9 @@ impl SlideApp {
         let catalog = catalog::build(&session, 1).map_err(AppError::Catalog)?;
         let wake_ctx = ctx.clone();
         let wake = craft::host::Wake::new(move || wake_ctx.request_repaint());
+        // LaTeX boxes: redraw when TeX's results arrive.
+        let tex_ctx = ctx.clone();
+        deckcraft_engine::tex::set_notify(move || tex_ctx.request_repaint());
         let intake = intake.or_else(|| Some(craft::platform::open::FileIntake::new(wake.clone()).0));
         let notices = craft::ui::notices::NoticeCenter::new().wake(wake.clone());
         let squiggles = crate::squiggles::Squiggles::new(host.jobs_shared().clone(), wake.clone());
@@ -429,10 +432,23 @@ impl SlideApp {
         deckcraft_engine::file_access::confine(roots.as_ref(), || self.logic_pass(ctx));
     }
 
+    /// LaTeX boxes take TeX's height once new results arrive (once per batch of results).
+    fn fit_latex_boxes(&mut self) {
+        static SEEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let generation = deckcraft_engine::tex::generation();
+        if SEEN.swap(generation, std::sync::atomic::Ordering::AcqRel) == generation || self.session.active().is_none() {
+            return;
+        }
+        if let Err(e) = self.run("latex.fit", serde_json::json!({})) {
+            log::debug!("latex.fit: {e}");
+        }
+    }
+
     fn logic_pass(&mut self, ctx: &egui::Context) {
         if !Self::root_viewport_admitted(ctx) {
             return;
         }
+        self.fit_latex_boxes();
         if WindowHost::of(ctx).injected_idle() {
             self.drain_intake(ctx);
             self.poll_opening();

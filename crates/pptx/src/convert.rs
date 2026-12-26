@@ -870,6 +870,7 @@ fn text_body_to(t: &dm_text::TextBody) -> cd_text::TextBody {
 
 fn text_body_from(t: cd_text::TextBody) -> dm_text::TextBody {
     dm_text::TextBody {
+        latex: None,
         body: body_props_from(t.body),
         list_style: list_style_from(t.list_style),
         paragraphs: t.paragraphs.into_iter().map(paragraph_from).collect(),
@@ -2266,6 +2267,7 @@ pub(crate) fn pres_from_craft(p: craft_pptx::Presentation) -> deckcraft_model::P
         header_footer.date_format = infer_date_format(&slides);
     }
     deckcraft_model::Presentation {
+        latex: None,
         slide_size: p.slide_size,
         notes_size: p.notes_size,
         slides,

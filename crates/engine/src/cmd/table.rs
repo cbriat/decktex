@@ -477,7 +477,7 @@ fn copy_cell_format(dst: &mut Cell, src: &Cell) {
         l.run.link = None;
         l.run.hover = None;
     }
-    dst.text = deckcraft_model::text::TextBody { body: src.text.body.clone(), list_style, paragraphs: vec![para.unwrap_or_default()] };
+    dst.text = deckcraft_model::text::TextBody { latex: None, body: src.text.body.clone(), list_style, paragraphs: vec![para.unwrap_or_default()] };
 }
 
 fn merge(s: &mut Session, p: &Value) -> Result<Value> {

@@ -248,3 +248,158 @@ pub(crate) mod smartart {
         Ok(())
     }
 }
+
+/// The LaTeX editor of a LaTeX box: its source and type size, applied to the slide a moment after
+/// typing stops, with TeX's messages. Modeless, so the slide stays in reach.
+pub(crate) mod latex {
+    use super::{Context, DialogFields, DialogHost, HostedParamDialog, Param, ParamKind, ParamResult, SlideApp, Value, form, json};
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+
+    /// How long typing must pause before the slide is re-typeset.
+    const SETTLE: Duration = Duration::from_millis(400);
+
+    /// The text last seen in the editor and since when it has not changed.
+    static TYPED: Mutex<Option<(String, f64, Instant)>> = Mutex::new(None);
+
+    fn shape_id(fields: &DialogFields) -> Option<u32> {
+        fields.number("id").and_then(|v| (v >= 0.0 && v <= f64::from(u32::MAX)).then_some(v as u32))
+    }
+
+    /// The box's current source and size.
+    fn current(app: &SlideApp, id: u32) -> Option<(String, f64)> {
+        let doc = &app.session.active()?.doc;
+        doc.slides.iter().find_map(|s| deckcraft_model::find_shape(&s.shapes, deckcraft_model::ShapeId(id))).and_then(|sh| {
+            let l = sh.text.as_ref()?.latex.as_ref()?;
+            Some((l.source.clone(), l.size()))
+        })
+    }
+
+    pub(crate) fn open(app: &SlideApp, ctx: &Context, params: &Value) -> HostedParamDialog {
+        let id = params.get("id").and_then(Value::as_u64).and_then(|v| u32::try_from(v).ok()).unwrap_or(0);
+        let (source, size) = current(app, id).unwrap_or_else(|| (String::new(), 11.0));
+        if let Ok(mut t) = TYPED.lock() {
+            *t = None;
+        }
+        let mut fields = DialogFields::new();
+        fields.set("id", f64::from(id));
+        fields.set("source", source);
+        fields.set("size", size);
+        let messages = Param::custom("messages", tl!("TeX"), move |ui, _fields, _| {
+            let shown = ui.vertical(|ui| {
+                if deckcraft_engine::tex::busy() {
+                    ui.weak(tl!("Typesetting…"));
+                }
+                let messages = deckcraft_engine::tex::messages(id);
+                match messages.as_deref() {
+                    None | Some([]) if !deckcraft_engine::tex::busy() => {
+                        ui.weak(tl!("No messages."));
+                    }
+                    Some(list) => {
+                        for m in list.iter().take(12) {
+                            let line = m.line.map(|l| format!("{} {l}: ", crate::i18n::t("line"))).unwrap_or_default();
+                            let color = if m.error { ui.visuals().error_fg_color } else { ui.visuals().warn_fg_color };
+                            ui.colored_label(color, format!("{line}{}", m.text));
+                        }
+                    }
+                    None => {}
+                }
+            });
+            shown.response
+        })
+        .full_width();
+        form(
+            ctx,
+            "latex",
+            "LaTeX",
+            fields,
+            vec![
+                Param::read_only_text("note", "", tl!("TeX typesets this box: text, $inline$ and \\[display\\] mathematics, environments."))
+                    .full_width(),
+                Param::new("source", tl!("LaTeX"), ParamKind::text("")).multiline(12).hint(tl!("LaTeX")).full_width(),
+                Param::new("size", tl!("Type size (pt)"), ParamKind::number(Some(2.0), Some(400.0), 11.0, 1.0, 1)),
+                messages,
+            ],
+            "Done",
+        )
+        .modeless()
+    }
+
+    /// Apply the editor's text and size to the box when they changed and typing has paused.
+    pub(crate) fn each_pass(app: &mut SlideApp, ctx: &Context, dialog: &mut HostedParamDialog) {
+        let fields = dialog.fields();
+        let Some(id) = shape_id(fields) else { return };
+        let source = fields.text("source").unwrap_or_default().to_owned();
+        let size = fields.number("size").unwrap_or(11.0);
+        let Some((have, have_size)) = current(app, id) else { return };
+        if source == have && (size - have_size).abs() < 1e-9 {
+            return;
+        }
+        let settled = {
+            let Ok(mut t) = TYPED.lock() else { return };
+            match t.as_ref() {
+                Some((s, z, since)) if *s == source && (*z - size).abs() < 1e-9 => since.elapsed() >= SETTLE,
+                _ => {
+                    *t = Some((source.clone(), size, Instant::now()));
+                    false
+                }
+            }
+        };
+        if !settled {
+            ctx.request_repaint_after(SETTLE);
+            return;
+        }
+        apply(app, id, &source, size, have != source, (size - have_size).abs() >= 1e-9);
+    }
+
+    fn apply(app: &mut SlideApp, id: u32, source: &str, size: f64, text: bool, sized: bool) {
+        if text && let Err(e) = app.run("latex.setSource", json!({"id": id, "source": source})) {
+            log::warn!("LaTeX editor: {e}");
+        }
+        if sized && let Err(e) = app.run("latex.setSize", json!({"id": id, "size": size})) {
+            log::warn!("LaTeX editor: {e}");
+        }
+    }
+
+    pub(crate) fn finish(app: &mut SlideApp, result: &ParamResult, _: &mut DialogHost) -> Result<(), String> {
+        let Some(id) = shape_id(&result.fields) else { return Ok(()) };
+        let source = result.fields.text("source").unwrap_or_default().to_owned();
+        let size = result.fields.number("size").unwrap_or(11.0);
+        if let Some((have, have_size)) = current(app, id) {
+            apply(app, id, &source, size, have != source, (size - have_size).abs() >= 1e-9);
+        }
+        Ok(())
+    }
+}
+
+/// The deck's LaTeX preamble: what comes before `\begin{document}` for every LaTeX box.
+pub(crate) mod latex_preamble {
+    use super::{Context, DialogFields, DialogHost, HostedParamDialog, Param, ParamKind, ParamResult, SlideApp, Value, form, json};
+
+    pub(crate) fn open(app: &SlideApp, ctx: &Context, _: &Value) -> HostedParamDialog {
+        let preamble = app.session.active().map(|d| deckcraft_engine::tex::preamble(&d.doc).to_owned()).unwrap_or_default();
+        let mut fields = DialogFields::new();
+        fields.set("preamble", preamble);
+        form(
+            ctx,
+            "latexPreamble",
+            "LaTeX Preamble",
+            fields,
+            vec![
+                Param::read_only_text(
+                    "note",
+                    "",
+                    tl!("Everything before \\begin{document}: class, packages, fonts and macros, shared by every LaTeX box of the deck."),
+                )
+                .full_width(),
+                Param::new("preamble", tl!("Preamble"), ParamKind::text("")).multiline(14).hint(tl!("Preamble")).full_width(),
+            ],
+            "OK",
+        )
+    }
+
+    pub(crate) fn finish(app: &mut SlideApp, result: &ParamResult, _: &mut DialogHost) -> Result<(), String> {
+        let preamble = result.fields.text("preamble").unwrap_or_default();
+        app.run("latex.setPreamble", json!({"preamble": preamble})).map(|_| ())
+    }
+}

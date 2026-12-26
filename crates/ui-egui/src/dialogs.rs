@@ -150,6 +150,11 @@ pub(crate) const FORMS: &[(&str, FormSpec)] = &[
     ("renameShape", FormSpec::new(insert_forms::rename_shape::open, insert_forms::rename_shape::finish, false)),
     ("renameLayout", FormSpec::new(insert_forms::rename_layout::open, insert_forms::rename_layout::finish, false)),
     ("equation", FormSpec::new(insert_forms::equation::open, insert_forms::equation::finish, false)),
+    (
+        "latex",
+        FormSpec { each_pass: Some(insert_forms::latex::each_pass), ..FormSpec::new(insert_forms::latex::open, insert_forms::latex::finish, false) },
+    ),
+    ("latexPreamble", FormSpec::new(insert_forms::latex_preamble::open, insert_forms::latex_preamble::finish, false)),
     ("smartart", FormSpec::new(insert_forms::smartart::open, insert_forms::smartart::finish, false)),
     ("slideSize", FormSpec::new(slide_size::open, slide_size::finish, false)),
     ("headerFooter", FormSpec::new(header_footer::open, header_footer::finish, false)),

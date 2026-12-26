@@ -733,6 +733,36 @@ pub struct TextBody {
     #[serde(skip_serializing_if = "ListStyle::is_empty")]
     pub list_style: ListStyle,
     pub paragraphs: Vec<Paragraph>,
+    /// LaTeX source typeset by TeX as the whole text of the box. When set, TeX's layout is what is
+    /// drawn and `paragraphs` only hold the source as plain text, for search and outlines.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub latex: Option<LatexText>,
+}
+
+/// The LaTeX source of a text box and its type size.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct LatexText {
+    /// The text in LaTeX: paragraphs, `$...$`, `\[...\]`, environments, overlays.
+    pub source: String,
+    /// The type size in TeX points (1/72.27 in), for the text and its mathematics.
+    pub size_pt: f64,
+}
+
+impl Default for LatexText {
+    fn default() -> Self {
+        LatexText { source: String::new(), size_pt: 11.0 }
+    }
+}
+
+impl LatexText {
+    /// The smallest and largest type sizes a box takes, in TeX points.
+    pub const SIZE_RANGE: (f64, f64) = (2.0, 400.0);
+
+    /// `size_pt` within [`Self::SIZE_RANGE`]; 11 pt for a value that is not a number.
+    pub fn size(&self) -> f64 {
+        if self.size_pt.is_finite() { self.size_pt.clamp(Self::SIZE_RANGE.0, Self::SIZE_RANGE.1) } else { 11.0 }
+    }
 }
 
 impl TextBody {
@@ -745,7 +775,10 @@ impl TextBody {
         self.paragraphs.iter().map(Paragraph::text).collect::<Vec<_>>().join("\n")
     }
     pub fn is_empty(&self) -> bool {
-        self.paragraphs.iter().all(Paragraph::is_empty)
+        match &self.latex {
+            Some(latex) => latex.source.trim().is_empty(),
+            None => self.paragraphs.iter().all(Paragraph::is_empty),
+        }
     }
     /// Total characters, counting one separator between paragraphs.
     pub fn char_len(&self) -> usize {

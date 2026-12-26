@@ -308,6 +308,10 @@ fn report_launch_profile_error(error: &str) {
 pub(crate) const LOG_DIR: &str = "logs";
 
 fn main() -> eframe::Result {
+    // A relaunch of this executable as the TeX engine's worker process (LaTeX boxes).
+    if let Some(code) = deckcraft_engine::tex_worker_entry() {
+        std::process::exit(if code == std::process::ExitCode::SUCCESS { 0 } else { 1 });
+    }
     let Some(arguments) = prepare_launch() else { return Ok(()) };
     let nightly = launch_profile::current().is_nightly();
     // Nightly session health: the record names this window's owner and survives an abnormal end.

@@ -261,6 +261,7 @@ pub fn build_master(size: Size, theme: Theme, first_id: u32) -> (Master, u32) {
             },
         );
         t.text = Some(TextBody {
+            latex: None,
             body: BodyProps {
                 anchor: Some(Anchor::Bottom),
                 autofit: Some(AutoFit::Shrink { font_scale: Some(1.0), line_reduction: 0.0 }),
@@ -286,6 +287,7 @@ pub fn build_master(size: Size, theme: Theme, first_id: u32) -> (Master, u32) {
             },
         );
         st.text = Some(TextBody {
+            latex: None,
             body: BodyProps {
                 anchor: Some(Anchor::Top),
                 autofit: Some(AutoFit::Shrink { font_scale: Some(1.0), line_reduction: 0.0 }),
@@ -312,7 +314,12 @@ pub fn build_master(size: Size, theme: Theme, first_id: u32) -> (Master, u32) {
         let mut t = b.shape("Title 1", PhType::Title, 0, [x, y, ww, hh]);
         let mut ls = ListStyle::default();
         ls.set(0, LevelStyle { run: RunProps { size: Some(60.0), ..Default::default() }, ..Default::default() });
-        t.text = Some(TextBody { body: BodyProps { anchor: Some(Anchor::Bottom), ..Default::default() }, list_style: ls, paragraphs: vec![] });
+        t.text = Some(TextBody {
+            latex: None,
+            body: BodyProps { anchor: Some(Anchor::Bottom), ..Default::default() },
+            list_style: ls,
+            paragraphs: vec![],
+        });
         let mut s = body_box(&mut b, "Text Placeholder 2", 1, 65.0, 362.0, 830.0, 118.0);
         let mut ls = ListStyle::default();
         ls.set(
@@ -356,7 +363,12 @@ pub fn build_master(size: Size, theme: Theme, first_id: u32) -> (Master, u32) {
                     run: RunProps { size: Some(24.0), bold: Some(true), ..Default::default() },
                 },
             );
-            s.text = Some(TextBody { body: BodyProps { anchor: Some(Anchor::Bottom), ..Default::default() }, list_style: ls, paragraphs: vec![] });
+            s.text = Some(TextBody {
+                latex: None,
+                body: BodyProps { anchor: Some(Anchor::Bottom), ..Default::default() },
+                list_style: ls,
+                paragraphs: vec![],
+            });
             s
         };
         let h1 = head(&mut b, "Text Placeholder 2", 1, 60.0);
@@ -384,7 +396,12 @@ pub fn build_master(size: Size, theme: Theme, first_id: u32) -> (Master, u32) {
         let mut t = b.shape("Title 1", PhType::Title, 0, [x, y, ww, hh]);
         let mut ls = ListStyle::default();
         ls.set(0, LevelStyle { run: RunProps { size: Some(32.0), ..Default::default() }, ..Default::default() });
-        t.text = Some(TextBody { body: BodyProps { anchor: Some(Anchor::Bottom), ..Default::default() }, list_style: ls, paragraphs: vec![] });
+        t.text = Some(TextBody {
+            latex: None,
+            body: BodyProps { anchor: Some(Anchor::Bottom), ..Default::default() },
+            list_style: ls,
+            paragraphs: vec![],
+        });
         let c = body_with_ph(body_box(&mut b, "Content Placeholder 2", 1, 412.0, 78.0, 488.0, 384.0), PhType::Obj);
         let mut cap = body_box(&mut b, "Text Placeholder 3", 2, 60.0, 162.0, 322.0, 300.0);
         let mut ls = ListStyle::default();
@@ -408,7 +425,12 @@ pub fn build_master(size: Size, theme: Theme, first_id: u32) -> (Master, u32) {
         let mut t = b.shape("Title 1", PhType::Title, 0, [x, y, ww, hh]);
         let mut ls = ListStyle::default();
         ls.set(0, LevelStyle { run: RunProps { size: Some(32.0), ..Default::default() }, ..Default::default() });
-        t.text = Some(TextBody { body: BodyProps { anchor: Some(Anchor::Bottom), ..Default::default() }, list_style: ls, paragraphs: vec![] });
+        t.text = Some(TextBody {
+            latex: None,
+            body: BodyProps { anchor: Some(Anchor::Bottom), ..Default::default() },
+            list_style: ls,
+            paragraphs: vec![],
+        });
         let (x, y, ww, hh) = r(412.0, 78.0, 488.0, 384.0);
         let p = b.shape("Picture Placeholder 2", PhType::Picture, 1, [x, y, ww, hh]);
         let mut cap = body_box(&mut b, "Text Placeholder 3", 2, 60.0, 162.0, 322.0, 300.0);
@@ -496,6 +518,7 @@ pub fn blank_presentation(size: Size, theme: Theme, title_slide: bool) -> Presen
     let (master, next) = build_master(size, theme, 1);
     let first_layout = master.layouts.first().map(|l| l.id).unwrap_or_default();
     let mut p = Presentation {
+        latex: None,
         slide_size: size,
         notes_size: Size::new(540.0, 720.0),
         slides: vec![],

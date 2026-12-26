@@ -554,7 +554,20 @@ pub fn parse_slide_range(text: &str, count: usize) -> Result<Vec<usize>> {
 }
 
 /// PDF bytes for `doc` with [`pdf_options`] from `p`.
+/// Typeset the deck's LaTeX boxes and wait for them (at most two minutes), so an export or a
+/// headless render shows TeX's result rather than the sources.
+pub fn settle_latex(doc: &Presentation) {
+    if deckcraft_tex::boxes(doc).is_empty() {
+        return;
+    }
+    deckcraft_tex::request(doc);
+    if !deckcraft_tex::wait_idle(std::time::Duration::from_secs(120)) {
+        log::warn!("LaTeX: typesetting did not finish in two minutes; boxes show their sources");
+    }
+}
+
 pub fn pdf_bytes(doc: &Presentation, p: &Value) -> Result<Vec<u8>> {
+    settle_latex(doc);
     deckcraft_pdf::export(doc, &pdf_options(p, doc.slides.len())?).map_err(|e| EngineError::Other(e.to_string()))
 }
 
@@ -737,6 +750,7 @@ pub fn render_png(doc: &Presentation, index: usize, scale: f64, edit: bool) -> (
 
 /// [`render_png`]; `transparent` leaves the slide background out (#784).
 pub fn render_png_with(doc: &Presentation, index: usize, scale: f64, edit: bool, transparent: bool) -> (Vec<u8>, u32, u32) {
+    settle_latex(doc);
     let scale = image_scale(doc, scale);
     let opts = deckcraft_render::RenderOpts { scale, edit, transparent_background: transparent, ..Default::default() };
     let img = deckcraft_render::render_slide(doc, index, &opts);
@@ -812,6 +826,7 @@ fn export(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let format = outline_format(&path, &format).to_string();
     let st = s.doc()?;
+    settle_latex(&st.doc);
     let scale = finite_scale(f64_or(p, "scale", 2.0));
     let transparent = bool_or(p, "transparentBackground", false);
     if transparent && format != "png" {

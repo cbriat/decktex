@@ -41,6 +41,13 @@ pub use deckcraft_media as media;
 pub use deckcraft_model as model;
 pub use deckcraft_pdf as pdf;
 pub use deckcraft_render as render;
+pub use deckcraft_tex as tex;
+
+/// Call first in an application's `main`: `Some(code)` when this process was started as the TeX
+/// engine's worker (LaTeX boxes) and has finished; exit with that code.
+pub fn tex_worker_entry() -> Option<std::process::ExitCode> {
+    deckcraft_tex::worker_entry()
+}
 pub use tools::{Mods, PointerEvent, PointerKind, ToolKind};
 
 #[derive(Debug, thiserror::Error)]

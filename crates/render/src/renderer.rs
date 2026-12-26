@@ -1075,6 +1075,20 @@ impl Renderer {
         let skip_text = f.opts.skip_text == Some(s.id);
         if let Some(body) = &s.text
             && !skip_text
+            && let Some(latex) = &body.latex
+        {
+            match crate::latex::draw(ctx, rctx.pres, s, m) {
+                crate::latex::Drawn::Typeset(r) => self.track(m, r),
+                crate::latex::Drawn::Source { failed } => {
+                    // TeX's result is not there yet (grey) or the box never typeset (red): show
+                    // the source, so the box is never blank.
+                    let color = if failed { Rgba::rgb(0xC0, 0x1C, 0x1C) } else { Rgba::rgb(0x80, 0x80, 0x80) };
+                    let src = deckcraft_model::TextBody::from_text(&latex.source);
+                    draw_text(ctx, rctx, s, &src, m, &Opts { rect: geo.text_rect, fields: &f.fields, prompt_color: Some(color), no_shrink: true });
+                }
+            }
+        } else if let Some(body) = &s.text
+            && !skip_text
         {
             // Text in a group is set at the shape's size on the slide, in points: a group's
             // child-coordinate scale sizes and places the box, never the type (#233's twin).

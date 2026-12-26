@@ -61,6 +61,7 @@ pub use table::row_heights as table_row_heights;
 pub use transition::{SlideParts, composite_transition, render_transition};
 
 mod geometry;
+mod latex;
 mod opts;
 mod raster;
 mod renderer;
