@@ -32,7 +32,7 @@ use std::time::Duration;
 
 use deckcraft_model::{LatexText, Presentation, Shape};
 
-pub use document::{BoxMode, BoxSpec, DEFAULT_PREAMBLE, TEX_PT_PER_BP};
+pub use document::{BoxMode, BoxSpec, DEFAULT_PREAMBLE, SANS_PREAMBLE, TEX_PT_PER_BP};
 pub use vector::{TexBox, TexItem, TexPaint};
 
 /// A box's default text insets, in PostScript points (as DrawingML's: 7.2 left and right, 3.6 top
@@ -77,6 +77,58 @@ pub fn preamble(deck: &Presentation) -> &str {
         Some(l) if !l.preamble.trim().is_empty() => &l.preamble,
         _ => DEFAULT_PREAMBLE,
     }
+}
+
+/// The preamble an equation is typeset with: the deck's own, else beamer's sans-serif mathematics
+/// for an equation in sans-serif text and LaTeX's serif mathematics otherwise.
+pub fn equation_preamble(deck: &Presentation, sans: bool) -> &str {
+    match &deck.latex {
+        Some(l) if !l.preamble.trim().is_empty() => &l.preamble,
+        _ if sans => SANS_PREAMBLE,
+        _ => DEFAULT_PREAMBLE,
+    }
+}
+
+/// Whether a font family is sans-serif, as far as its equations go: families named as serif
+/// faces (Roman, Serif, Times, Georgia…) are not; any other family is.
+pub fn is_sans_family(family: &str) -> bool {
+    let f = family.to_ascii_lowercase();
+    if f.contains("sans") {
+        return true;
+    }
+    const SERIF: &[&str] = &[
+        "roman",
+        "serif",
+        "times",
+        "georgia",
+        "cambria",
+        "garamond",
+        "palatino",
+        "pagella",
+        "termes",
+        "bonum",
+        "schola",
+        "merriweather",
+        "playfair",
+        "baskerville",
+        "caslon",
+        "minion",
+        "charter",
+        "libertin",
+        "book",
+        "century",
+        "bodoni",
+        "didot",
+        "caladea",
+        "tinos",
+        "liberation serif",
+        "crimson",
+        "spectral",
+        "lora",
+        "source serif",
+        "pt serif",
+    ];
+    !SERIF.iter().any(|s| f.contains(s))
 }
 
 /// Every LaTeX box of the deck in typesetting order: slides in order, shapes back to front.
@@ -191,6 +243,7 @@ impl EqLookup {
 /// the deck's `preamble`: its result, or `Pending` while it is typeset (asking for it the first
 /// time queues it; [`generation`] changes when it arrives).
 pub fn equation(preamble: &str, latex: &str, size_pt: f64, display: bool) -> EqLookup {
+    // (`preamble`: see [`equation_preamble`].)
     service::equation(preamble, latex, size_pt, display)
 }
 
@@ -269,4 +322,17 @@ pub const SANS_FAMILY: &str = "Latin Modern Sans";
 /// that has finished; exit with that code.
 pub fn worker_entry() -> Option<std::process::ExitCode> {
     service::worker_entry()
+}
+
+#[cfg(test)]
+mod family_tests {
+    #[test]
+    fn serif_and_sans_families_are_told_apart() {
+        for sans in ["Latin Modern Sans", "Inter", "Open Sans", "Helvetica", "Arial", "Liberation Sans"] {
+            assert!(super::is_sans_family(sans), "{sans}");
+        }
+        for serif in ["Latin Modern Roman", "Times New Roman", "Georgia", "Merriweather", "Liberation Serif", "TeX Gyre Pagella"] {
+            assert!(!super::is_sans_family(serif), "{serif}");
+        }
+    }
 }

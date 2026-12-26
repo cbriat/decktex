@@ -204,9 +204,10 @@ pub(crate) struct EqObject {
 
 impl EqObject {
     /// The equation `latex` at `size` points (before autofit `scale`), typeset with the deck's
-    /// preamble; a placeholder of about the right size until TeX's result is there.
-    pub(crate) fn new(ctx: &Ctx, latex: &str, display: bool, size: f64, scale: f64) -> EqObject {
-        let preamble = deckcraft_tex::preamble(ctx.pres);
+    /// preamble (or the default one for `sans`-serif or serif text); a placeholder of about the
+    /// right size until TeX's result is there.
+    pub(crate) fn new(ctx: &Ctx, latex: &str, display: bool, size: f64, scale: f64, sans: bool) -> EqObject {
+        let preamble = deckcraft_tex::equation_preamble(ctx.pres, sans);
         // DeckCraft sizes are PostScript points; TeX's are TeX points.
         let found = deckcraft_tex::equation(preamble, latex, size * deckcraft_tex::TEX_PT_PER_BP, display);
         match found.tex() {

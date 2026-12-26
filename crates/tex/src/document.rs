@@ -36,6 +36,12 @@ pub enum BoxMode {
     Display,
 }
 
+/// The preamble of equations set in sans-serif text with no deck preamble: beamer's default font
+/// theme, whose mathematics has sans-serif letters, with Latin Modern at any size.
+pub const SANS_PREAMBLE: &str = "\\documentclass[11pt,aspectratio=169]{beamer}\n\
+\\usepackage{lmodern}\n\
+\\usepackage{amsmath,amssymb}\n";
+
 /// One LaTeX box to typeset.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BoxSpec {

@@ -411,25 +411,25 @@ fn set_equation(s: &mut Session, p: &Value) -> Result<Value> {
     })
 }
 
-/// The shape `id` of the current slide (or of any slide).
-fn find_shape(doc: &deckcraft_model::Presentation, id: deckcraft_model::ShapeId) -> Option<&Shape> {
-    doc.slides.iter().find_map(|sl| deckcraft_model::find_shape(&sl.shapes, id))
-}
-
 fn get_equation(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "text.equation";
     let (id, para, ch) = location(p, cmd)?;
     let doc = &s.active().ok_or_else(|| bad(cmd, "no document"))?.doc;
-    let sh = find_shape(doc, id).ok_or_else(|| bad(cmd, "no such shape"))?;
+    let slide = doc.slides.iter().find(|sl| deckcraft_model::find_shape(&sl.shapes, id).is_some()).ok_or_else(|| bad(cmd, "no such shape"))?;
+    let sh = deckcraft_model::find_shape(&slide.shapes, id).ok_or_else(|| bad(cmd, "no such shape"))?;
     let mut body = sh.text.clone().ok_or_else(|| bad(cmd, "the shape has no text"))?;
     let run = equation_at(&mut body, para, ch).ok_or_else(|| bad(cmd, "no equation there"))?.clone();
     let RunKind::Equation { latex, display } = &run.kind else { return Err(bad(cmd, "no equation there")) };
-    // The size it is typeset at: the run's own, else 18 pt (what layout falls back to).
-    let size = run.props.size.unwrap_or(18.0);
-    let mut found = deckcraft_tex::equation(deckcraft_tex::preamble(doc), latex, size * deckcraft_tex::TEX_PT_PER_BP, *display);
+    // Typeset as the layout typesets it: at the run's resolved size, with the preamble of its font.
+    let ctx = deckcraft_model::resolve::Ctx::for_slide(doc, slide).ok_or_else(|| bad(cmd, "the slide has no master"))?;
+    let rp = body.paragraphs.get(para).map(|par| deckcraft_model::resolve::run(&ctx, sh, par, &run.props)).unwrap_or_default();
+    let size = rp.size.unwrap_or(18.0) * deckcraft_tex::TEX_PT_PER_BP;
+    let sans = deckcraft_tex::is_sans_family(&deckcraft_model::resolve::font_family(&ctx, &rp));
+    let preamble = deckcraft_tex::equation_preamble(doc, sans);
+    let mut found = deckcraft_tex::equation(preamble, latex, size, *display);
     if let Some(secs) = f64_param(p, "wait").filter(|v| *v > 0.0) {
         deckcraft_tex::wait_idle(Duration::from_secs_f64(secs.min(600.0)));
-        found = deckcraft_tex::equation(deckcraft_tex::preamble(doc), latex, size * deckcraft_tex::TEX_PT_PER_BP, *display);
+        found = deckcraft_tex::equation(preamble, latex, size, *display);
     }
     let state = match &found {
         deckcraft_tex::EqLookup::Typeset(..) => "typeset",
@@ -437,7 +437,7 @@ fn get_equation(s: &mut Session, p: &Value) -> Result<Value> {
         deckcraft_tex::EqLookup::Failed(_) => "failed",
     };
     let messages: Vec<Value> = found.messages().iter().map(|m| json!({"error": m.error, "text": m.text})).collect();
-    let mut out = json!({"latex": latex, "display": display, "state": state, "messages": messages});
+    let mut out = json!({"latex": latex, "display": display, "sans": sans, "state": state, "messages": messages});
     if let Some(t) = found.tex() {
         out["width"] = json!(t.width);
         out["height"] = json!(t.height);

@@ -51,7 +51,8 @@ pub(crate) fn shape_para(
             RunKind::Field { field } => opts.fields.field_in(field, rp.lang.as_deref()).unwrap_or_else(|| run.text.clone()),
             RunKind::Math { .. } => run.text.clone(),
             RunKind::Equation { latex, display } => {
-                st.equation = Some(super::style::EqObject::new(ctx, latex, *display, rp.size.unwrap_or(18.0), scale));
+                let sans = deckcraft_tex::is_sans_family(&resolve::font_family(ctx, &rp));
+                st.equation = Some(super::style::EqObject::new(ctx, latex, *display, rp.size.unwrap_or(18.0), scale, sans));
                 "\u{FFFC}".into()
             }
         };
