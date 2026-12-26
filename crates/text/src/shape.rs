@@ -44,19 +44,32 @@ pub(crate) fn shape_para(
     let mut char_style: Vec<usize> = vec![];
     for run in &para.runs {
         let rp = resolve::run(ctx, shape, para, &run.props);
-        let st = make_style(ctx, &rp, scale, opts.prompt_color);
+        let mut st = make_style(ctx, &rp, scale, opts.prompt_color);
         let t: String = match &run.kind {
             RunKind::Text => run.text.clone(),
             RunKind::Break => "\u{b}".into(),
             RunKind::Field { field } => opts.fields.field_in(field, rp.lang.as_deref()).unwrap_or_else(|| run.text.clone()),
             RunKind::Math { .. } => run.text.clone(),
+            RunKind::Equation { latex, display } => {
+                st.equation = Some(super::style::EqObject::new(ctx, latex, *display, rp.size.unwrap_or(18.0), scale));
+                "\u{FFFC}".into()
+            }
         };
         let si = styles.len();
         styles.push(st);
         char_style.extend(std::iter::repeat_n(si, t.chars().count()));
         text.push_str(&t);
     }
-    let cells = shape_cells(ctx, &text, &char_style, &styles, &mut faces, rtl, vertical);
+    let mut cells = shape_cells(ctx, &text, &char_style, &styles, &mut faces, rtl, vertical);
+    // An equation is one object: no glyph, TeX's width.
+    for (i, c) in cells.iter_mut().enumerate() {
+        if let Some(eq) = styles.get(c.style).and_then(|st| st.equation.as_ref()) {
+            c.glyphs.clear();
+            c.adv = eq.width;
+            c.head = i;
+            c.boundary = true;
+        }
+    }
     let lead = para.runs.first().map(|r| resolve::run(ctx, shape, para, &r.props)).unwrap_or_else(|| resolve::run(ctx, shape, para, &para.end_props));
     let lead_style = make_style(ctx, &lead, scale, opts.prompt_color);
     let lead_size = lead_style.size;

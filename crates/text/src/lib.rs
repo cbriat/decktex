@@ -125,6 +125,29 @@ pub struct TextLayout {
     /// Per paragraph: whether a caret may stand at each character offset 0..=len (grapheme
     /// boundaries), for logical caret movement.
     pub boundaries: Vec<Vec<bool>>,
+    /// The equations in the text, where they stand.
+    pub equations: Vec<PlacedEquation>,
+}
+
+/// An equation placed in a line: TeX's box with its baseline on the line's.
+#[derive(Clone, Debug)]
+pub struct PlacedEquation {
+    /// TeX's result; `None` while it is typeset (or when it failed): draw a placeholder.
+    pub tex: Option<Arc<deckcraft_tex::TexBox>>,
+    /// The left edge and the baseline, shape-local.
+    pub x: f64,
+    pub baseline: f64,
+    pub width: f64,
+    pub height: f64,
+    pub depth: f64,
+    /// Shape-local units per PostScript point of TeX's result.
+    pub scale: f64,
+    /// The text colour: TeX's black is drawn in it.
+    pub color: Rgba,
+    pub para: usize,
+    /// Its character in the paragraph.
+    pub ch: usize,
+    pub failed: bool,
 }
 
 /// Which side of a boundary a caret belongs to: `Downstream` sticks to the character after it

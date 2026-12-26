@@ -581,6 +581,13 @@ pub enum RunKind {
     Math {
         omml: String,
     },
+    /// An equation in LaTeX, typeset by TeX and placed in the line as one object: `$…$`, or, with
+    /// `display`, `$$…$$` on a line of its own. `text` holds the source too, for search.
+    Equation {
+        latex: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        display: bool,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -615,6 +622,8 @@ impl Run {
     pub fn content(&self) -> &str {
         match self.kind {
             RunKind::Break => "\u{b}",
+            // An equation is one object in the line, whatever its source.
+            RunKind::Equation { .. } => "\u{FFFC}",
             _ => &self.text,
         }
     }

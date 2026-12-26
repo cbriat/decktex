@@ -573,6 +573,23 @@ pub fn change_case_parts(parts: &[&str], mode: &str) -> Vec<String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn an_equation_is_one_character_that_typing_never_enters() {
+        let eq =
+            Run { text: "\\frac{a}{b}".into(), props: RunProps::default(), kind: RunKind::Equation { latex: "\\frac{a}{b}".into(), display: false } };
+        let mut body = TextBody {
+            paragraphs: vec![Paragraph { runs: vec![Run::new("x "), eq.clone(), Run::new(" y")], ..Default::default() }],
+            ..Default::default()
+        };
+        assert_eq!(body.paragraphs[0].char_len(), 5, "the equation counts as one character");
+        // Typing just before and just after it.
+        let c = insert(&mut body, (0, 2), "A", None);
+        insert(&mut body, (0, c.1 + 1), "B", None);
+        let runs = &body.paragraphs[0].runs;
+        assert!(runs.contains(&eq), "the equation run is unchanged: {runs:?}");
+        assert_eq!(body.paragraphs[0].text(), "x A\u{FFFC}B y");
+    }
+
     fn body(t: &str) -> TextBody {
         TextBody::from_text(t)
     }

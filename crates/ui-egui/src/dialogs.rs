@@ -21,7 +21,6 @@ mod closing;
 mod columns;
 mod custom_shows;
 mod date_time;
-mod equation;
 mod export;
 mod find;
 mod font;
@@ -149,7 +148,13 @@ pub(crate) const FORMS: &[(&str, FormSpec)] = &[
     ("renameSection", FormSpec::new(insert_forms::rename_section::open, insert_forms::rename_section::finish, false)),
     ("renameShape", FormSpec::new(insert_forms::rename_shape::open, insert_forms::rename_shape::finish, false)),
     ("renameLayout", FormSpec::new(insert_forms::rename_layout::open, insert_forms::rename_layout::finish, false)),
-    ("equation", FormSpec::new(insert_forms::equation::open, insert_forms::equation::finish, false)),
+    (
+        "equation",
+        FormSpec {
+            each_pass: Some(insert_forms::equation::each_pass),
+            ..FormSpec::new(insert_forms::equation::open, insert_forms::equation::finish, false)
+        },
+    ),
     (
         "latex",
         FormSpec { each_pass: Some(insert_forms::latex::each_pass), ..FormSpec::new(insert_forms::latex::open, insert_forms::latex::finish, false) },

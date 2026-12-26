@@ -55,6 +55,7 @@ fn main() -> ExitCode {
     if let Some(code) = deckcraft_engine::tex_worker_entry() {
         return code;
     }
+    deckcraft_engine::load_tex_fonts(true);
     let args: Vec<String> = std::env::args().skip(1).collect();
     // nightly-v1 is a desktop-only launcher protocol. Never let GUI profile arguments fall through
     // to stable CLI/MCP directory discovery.

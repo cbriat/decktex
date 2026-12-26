@@ -795,13 +795,19 @@ fn run_props_from(r: cd_text::RunProps) -> dm_text::RunProps {
 
 fn run_to(r: &dm_text::Run) -> cd_text::Run {
     cd_text::Run {
-        text: r.text.clone(),
+        text: match &r.kind {
+            dm_text::RunKind::Equation { latex, display: false } => format!("${latex}$"),
+            dm_text::RunKind::Equation { latex, display: true } => format!("$${latex}$$"),
+            _ => r.text.clone(),
+        },
         props: run_props_to(&r.props),
         kind: match &r.kind {
             dm_text::RunKind::Text => cd_text::RunKind::Text,
             dm_text::RunKind::Break => cd_text::RunKind::Break,
             dm_text::RunKind::Field { field } => cd_text::RunKind::Field { field: field.clone() },
             dm_text::RunKind::Math { omml } => cd_text::RunKind::Math { omml: omml.clone() },
+            // PowerPoint has no LaTeX equations: they are written as their source text.
+            dm_text::RunKind::Equation { .. } => cd_text::RunKind::Text,
         },
     }
 }

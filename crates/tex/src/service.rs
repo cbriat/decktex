@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
-use crate::document::{self, BoxSpec, DeckDocument, TEX_PT_PER_BP};
+use crate::document::{self, BoxMode, BoxSpec, DeckDocument, TEX_PT_PER_BP};
 use crate::vector::{self, TexBox};
 use crate::{Lookup, Message, box_key};
 
@@ -16,6 +16,14 @@ struct Job {
     preamble: String,
     boxes: Vec<BoxSpec>,
     doc: DeckDocument,
+    /// For a batch of equations: each box's equation key.
+    equations: Option<Vec<u64>>,
+}
+
+/// A typeset equation (or why it is not).
+struct EqEntry {
+    tex: Option<Arc<TexBox>>,
+    messages: Arc<[Message]>,
 }
 
 struct Entry {
@@ -38,6 +46,11 @@ struct State {
     preamble: u64,
     results: HashMap<u32, Entry>,
     notify: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// Equations asked for and not typeset yet, by key: (preamble, spec).
+    eq_queue: HashMap<u64, (String, BoxSpec)>,
+    /// Equations being typeset.
+    eq_inflight: std::collections::HashSet<u64>,
+    equations: HashMap<u64, EqEntry>,
 }
 
 struct Service {
@@ -71,7 +84,12 @@ pub(crate) fn request(preamble: String, boxes: Vec<BoxSpec>) {
     }
     st.last_doc = h;
     st.preamble = hash(&preamble);
-    st.pending = Some(Job { preamble, boxes, doc });
+    st.pending = Some(Job { preamble, boxes, doc, equations: None });
+    start(&mut st);
+    s.changed.notify_all();
+}
+
+fn start(st: &mut State) {
     if !st.started {
         st.started = true;
         if let Err(e) = std::thread::Builder::new().name("deckcraft-tex".into()).spawn(run) {
@@ -80,7 +98,35 @@ pub(crate) fn request(preamble: String, boxes: Vec<BoxSpec>) {
             st.pending = None;
         }
     }
-    s.changed.notify_all();
+}
+
+/// The key of an equation: its preamble, source, size and style.
+pub(crate) fn equation_key(preamble: &str, latex: &str, size_pt: f64, display: bool) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    preamble.hash(&mut h);
+    latex.hash(&mut h);
+    ((size_pt * 100.0).round() as i64).hash(&mut h);
+    display.hash(&mut h);
+    h.finish()
+}
+
+pub(crate) fn equation(preamble: &str, latex: &str, size_pt: f64, display: bool) -> crate::EqLookup {
+    let key = equation_key(preamble, latex, size_pt, display);
+    let s = service();
+    let mut st = lock(s);
+    if let Some(e) = st.equations.get(&key) {
+        return match &e.tex {
+            Some(t) => crate::EqLookup::Typeset(Arc::clone(t), Arc::clone(&e.messages)),
+            None => crate::EqLookup::Failed(Arc::clone(&e.messages)),
+        };
+    }
+    if !st.eq_inflight.contains(&key) && !st.eq_queue.contains_key(&key) {
+        let mode = if display { BoxMode::Display } else { BoxMode::Inline };
+        st.eq_queue.insert(key, (preamble.to_owned(), BoxSpec { mode, shape: 0, source: latex.to_owned(), width_bp: 1.0, size_pt }));
+        start(&mut st);
+        s.changed.notify_all();
+    }
+    crate::EqLookup::Pending
 }
 
 pub(crate) fn lookup(shape: u32, key: u64) -> Lookup {
@@ -101,7 +147,7 @@ pub(crate) fn messages(shape: u32) -> Option<Arc<[Message]>> {
 
 pub(crate) fn busy() -> bool {
     let st = lock(service());
-    st.busy || st.pending.is_some()
+    st.busy || st.pending.is_some() || !st.eq_queue.is_empty()
 }
 
 pub(crate) fn generation() -> u64 {
@@ -112,7 +158,7 @@ pub(crate) fn wait_idle(timeout: Duration) -> bool {
     let s = service();
     let end = Instant::now() + timeout;
     let mut st = lock(s);
-    while st.busy || st.pending.is_some() {
+    while st.busy || st.pending.is_some() || !st.eq_queue.is_empty() {
         let left = end.saturating_duration_since(Instant::now());
         if left.is_zero() {
             return false;
@@ -145,9 +191,31 @@ fn run() {
                     st.busy = true;
                     break job;
                 }
+                if let Some(job) = take_equations(&mut st) {
+                    st.busy = true;
+                    break job;
+                }
                 st = s.changed.wait(st).unwrap_or_else(std::sync::PoisonError::into_inner);
             }
         };
+        if let Some(keys) = &job.equations {
+            let results = typeset(&mut worker, &job);
+            let notify = {
+                let mut st = lock(s);
+                for (key, (tex, messages)) in keys.iter().zip(results) {
+                    st.eq_inflight.remove(key);
+                    st.equations.insert(*key, EqEntry { tex, messages: Arc::from(messages) });
+                }
+                st.busy = false;
+                s.generation.fetch_add(1, Ordering::AcqRel);
+                s.changed.notify_all();
+                st.notify.clone()
+            };
+            if let Some(f) = notify {
+                f();
+            }
+            continue;
+        }
         let preamble = hash(&job.preamble);
         let results = typeset(&mut worker, &job);
         let notify = {
@@ -169,6 +237,21 @@ fn run() {
             f();
         }
     }
+}
+
+/// The queued equations that share the first one's preamble, as one batch.
+fn take_equations(st: &mut State) -> Option<Job> {
+    let preamble = st.eq_queue.values().next()?.0.clone();
+    let keys: Vec<u64> = st.eq_queue.iter().filter(|(_, (p, _))| *p == preamble).map(|(k, _)| *k).collect();
+    let mut boxes = Vec::with_capacity(keys.len());
+    for k in &keys {
+        if let Some((_, spec)) = st.eq_queue.remove(k) {
+            boxes.push(spec);
+        }
+        st.eq_inflight.insert(*k);
+    }
+    let doc = document::deck_document(&preamble, &boxes);
+    Some(Job { preamble, boxes, doc, equations: Some(keys) })
 }
 
 type BoxResult = (Option<Arc<TexBox>>, Vec<Message>);

@@ -2703,6 +2703,7 @@ dependencies = [
  "deckcraft-fonts",
  "deckcraft-geom",
  "deckcraft-model",
+ "deckcraft-tex",
  "image",
  "unicode-bidi",
  "unicode-linebreak",

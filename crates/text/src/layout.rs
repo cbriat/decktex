@@ -405,6 +405,11 @@ fn line_extent(p: &ParaShaped, rl: &RawLine) -> (f64, f64, f64) {
             asc = asc.max(a);
             desc = desc.max(d);
             size = size.max(sz);
+            // A tall equation opens its line as TeX would its box: by its own height and depth.
+            if let Some(eq) = &st.equation {
+                asc = asc.max(eq.height + 0.1 * sz);
+                desc = desc.max(eq.depth + 0.1 * sz);
+            }
         }
     }
     if size == 0.0 {
@@ -791,6 +796,22 @@ fn emit_line_runs(out: &mut TextLayout, p: &ParaShaped, line: &LineInfo, place: 
             let Some(face) = p.faces.get(cell.face) else { continue };
             cur = Some(new_run(cell, st, face, line.para, &pos));
             cur_key = key;
+        }
+        if let Some(eq) = &st.equation {
+            out.equations.push(crate::PlacedEquation {
+                tex: eq.tex.clone(),
+                x: cx,
+                baseline: base_y,
+                width: eq.width,
+                height: eq.height,
+                depth: eq.depth,
+                scale: eq.scale,
+                color: st.color,
+                para: line.para,
+                ch: ci,
+                failed: eq.failed,
+            });
+            continue;
         }
         if let Some(r) = cur.as_mut() {
             push_cell_glyphs(r, p, line, place, cell, &pos);

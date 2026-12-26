@@ -25,6 +25,13 @@ pub(crate) fn busy() -> bool {
     false
 }
 
+pub(crate) fn equation(_preamble: &str, _latex: &str, _size_pt: f64, _display: bool) -> crate::EqLookup {
+    match lookup(0, 0) {
+        Lookup::Failed(_, m) => crate::EqLookup::Failed(m),
+        _ => crate::EqLookup::Pending,
+    }
+}
+
 pub(crate) fn generation() -> u64 {
     0
 }

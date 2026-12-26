@@ -248,6 +248,10 @@ pub(crate) fn draw_animated_layout(
             draw_glyph_with(ctx, run, *gid, at, ps.opacity, fill, desaturation);
         }
     }
+    crate::latex::draw_equations(ctx, l, m, |pi| {
+        let ps = para(pi);
+        (ps.visible && ps.opacity > 0.001).then_some((ps.offset, ps.opacity))
+    });
     for d in l.decos.iter().filter(|d| !d.behind) {
         deco(ctx, d);
     }

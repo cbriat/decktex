@@ -32,7 +32,7 @@ use std::time::Duration;
 
 use deckcraft_model::{LatexText, Presentation, Shape};
 
-pub use document::{BoxSpec, DEFAULT_PREAMBLE, TEX_PT_PER_BP};
+pub use document::{BoxMode, BoxSpec, DEFAULT_PREAMBLE, TEX_PT_PER_BP};
 pub use vector::{TexBox, TexItem, TexPaint};
 
 /// A box's default text insets, in PostScript points (as DrawingML's: 7.2 left and right, 3.6 top
@@ -85,7 +85,7 @@ pub fn boxes(deck: &Presentation) -> Vec<BoxSpec> {
     for slide in &deck.slides {
         deckcraft_model::walk(&slide.shapes, &mut |s, _| {
             if let (Some(latex), Some((_, _, width_bp))) = (s.text.as_ref().and_then(|b| b.latex.as_ref()), text_area(s)) {
-                out.push(BoxSpec { shape: s.id.0, source: latex.source.clone(), width_bp, size_pt: latex.size() });
+                out.push(BoxSpec { mode: document::BoxMode::Text, shape: s.id.0, source: latex.source.clone(), width_bp, size_pt: latex.size() });
             }
         });
     }
@@ -164,6 +164,36 @@ pub fn busy() -> bool {
     service::busy()
 }
 
+/// What [`equation`] knows about an equation.
+#[derive(Clone, Debug)]
+pub enum EqLookup {
+    Typeset(Arc<TexBox>, Arc<[Message]>),
+    Pending,
+    Failed(Arc<[Message]>),
+}
+
+impl EqLookup {
+    pub fn tex(&self) -> Option<&Arc<TexBox>> {
+        match self {
+            EqLookup::Typeset(t, _) => Some(t),
+            _ => None,
+        }
+    }
+    pub fn messages(&self) -> &[Message] {
+        match self {
+            EqLookup::Typeset(_, m) | EqLookup::Failed(m) => m,
+            EqLookup::Pending => &[],
+        }
+    }
+}
+
+/// An equation in the line (`$…$`) or displayed (`$$…$$`) at `size_pt` (TeX points), typeset with
+/// the deck's `preamble`: its result, or `Pending` while it is typeset (asking for it the first
+/// time queues it; [`generation`] changes when it arrives).
+pub fn equation(preamble: &str, latex: &str, size_pt: f64, display: bool) -> EqLookup {
+    service::equation(preamble, latex, size_pt, display)
+}
+
 /// Changes whenever new results arrive.
 pub fn generation() -> u64 {
     service::generation()
@@ -178,6 +208,51 @@ pub fn wait_idle(timeout: Duration) -> bool {
 pub fn set_notify(f: impl Fn() + Send + Sync + 'static) {
     service::set_notify(Arc::new(f));
 }
+
+/// The Latin Modern font files (text and mathematics) of the TeX installation, for DeckCraft's
+/// own text, so that text and equations share their fonts. Empty without TeX Live.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn latin_modern_fonts() -> Vec<std::path::PathBuf> {
+    let mut roots: Vec<std::path::PathBuf> = Vec::new();
+    if let Ok(out) = std::process::Command::new("kpsewhich").args(["-var-value", "TEXMFDIST"]).output() {
+        let dir = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+        if !dir.is_empty() {
+            roots.push(std::path::PathBuf::from(dir));
+        }
+    }
+    if roots.is_empty()
+        && let Ok(entries) = std::fs::read_dir("/usr/local/texlive")
+    {
+        let mut years: Vec<_> = entries.flatten().map(|e| e.path().join("texmf-dist")).filter(|p| p.is_dir()).collect();
+        years.sort();
+        roots.extend(years.pop());
+    }
+    let mut out = Vec::new();
+    for root in roots {
+        for sub in ["fonts/opentype/public/lm", "fonts/opentype/public/lm-math"] {
+            if let Ok(entries) = std::fs::read_dir(root.join(sub)) {
+                out.extend(entries.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "otf")));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// The browser build has no TeX installation.
+#[cfg(target_arch = "wasm32")]
+pub fn latin_modern_fonts() -> Vec<std::path::PathBuf> {
+    Vec::new()
+}
+
+/// The bytes of [`latin_modern_fonts`], for the font database. Files that cannot be read are
+/// left out.
+pub fn latin_modern_font_data() -> Vec<Vec<u8>> {
+    latin_modern_fonts().into_iter().filter_map(|p| std::fs::read(p).ok()).collect()
+}
+
+/// The family DeckCraft's text takes in a LaTeX deck.
+pub const TEXT_FAMILY: &str = "Latin Modern Roman";
 
 /// The worker process's entry: call first in `main`. `Some(code)` means this process is a worker
 /// that has finished; exit with that code.

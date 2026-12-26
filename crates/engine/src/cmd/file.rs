@@ -557,10 +557,25 @@ pub fn parse_slide_range(text: &str, count: usize) -> Result<Vec<usize>> {
 /// Typeset the deck's LaTeX boxes and wait for them (at most two minutes), so an export or a
 /// headless render shows TeX's result rather than the sources.
 pub fn settle_latex(doc: &Presentation) {
-    if deckcraft_tex::boxes(doc).is_empty() {
+    let has_equations = doc.slides.iter().any(|sl| {
+        let mut found = false;
+        deckcraft_model::walk(&sl.shapes, &mut |sh, _| {
+            found |= sh.text.as_ref().is_some_and(|b| {
+                b.paragraphs.iter().any(|p| p.runs.iter().any(|r| matches!(r.kind, deckcraft_model::text::RunKind::Equation { .. })))
+            });
+        });
+        found
+    });
+    if deckcraft_tex::boxes(doc).is_empty() && !has_equations {
         return;
     }
     deckcraft_tex::request(doc);
+    if has_equations {
+        // Equations are asked for as the text is laid out: lay every slide out once, small.
+        for i in 0..doc.slides.len() {
+            deckcraft_render::render_slide(doc, i, &deckcraft_render::RenderOpts { scale: 0.05, ..Default::default() });
+        }
+    }
     if !deckcraft_tex::wait_idle(std::time::Duration::from_secs(120)) {
         log::warn!("LaTeX: typesetting did not finish in two minutes; boxes show their sources");
     }

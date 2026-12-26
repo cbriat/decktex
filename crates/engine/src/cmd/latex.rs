@@ -78,6 +78,12 @@ fn setup(s: &mut Session, p: &Value) -> Result<Value> {
         if let Some(pre) = preamble {
             deck.preamble = pre;
         }
+        // Text in LaTeX's own fonts, as in beamer with the serif font theme.
+        for m in &mut doc.masters {
+            let m = std::sync::Arc::make_mut(m);
+            m.theme.fonts.major.latin = deckcraft_tex::TEXT_FAMILY.to_owned();
+            m.theme.fonts.minor.latin = deckcraft_tex::TEXT_FAMILY.to_owned();
+        }
         Ok(json!({"width": doc.slide_size.width, "height": doc.slide_size.height}))
     })
 }
@@ -249,4 +255,191 @@ fn status(s: &mut Session, p: &Value) -> Result<Value> {
         out["paths"] = json!(t.items.len());
     }
     Ok(out)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Equations in text: `$…$` in the line, `$$…$$` on a line of its own.
+
+use deckcraft_model::edit as ed;
+use deckcraft_model::text::{Align, Run, RunKind};
+
+/// Equation commands.
+pub fn equation_specs() -> Vec<CommandSpec> {
+    vec![
+        cmd!(
+            "text.insertEquation",
+            "Equation",
+            ["Insert", "Symbols"],
+            Some("Alt+="),
+            "{latex?: string (LaTeX, without $), display?: bool (on a line of its own, centred)} → {id, para, ch}; at the caret of the text being edited, else in a new text box",
+            has_slide,
+            insert_equation
+        ),
+        cmd!(
+            "text.setEquation",
+            "Edit Equation",
+            [],
+            None,
+            "{id: shape id, para, ch: the equation's paragraph and character, latex?: string, display?: bool}",
+            has_slide,
+            set_equation
+        ),
+        cmd!(
+            query "text.equation",
+            "Equation",
+            [],
+            None,
+            "{id, para, ch} → {latex, display, state: typeset|pending|failed, messages}",
+            has_slide,
+            get_equation
+        ),
+        cmd!(noundo "text.editEquation", "Edit Equation…", [], None, "{id, para, ch} (opens the equation editor)", has_slide, edit_equation),
+    ]
+}
+
+fn equation_run(latex: &str, display: bool, props: deckcraft_model::RunProps) -> Run {
+    Run { text: latex.to_owned(), props, kind: RunKind::Equation { latex: latex.to_owned(), display } }
+}
+
+/// The run of the equation at (`para`, `ch`) of `body`.
+pub(crate) fn equation_at(body: &mut TextBody, para: usize, ch: usize) -> Option<&mut Run> {
+    let p = body.paragraphs.get_mut(para)?;
+    let mut at = 0;
+    for r in &mut p.runs {
+        let n = r.char_len();
+        if at == ch && matches!(r.kind, RunKind::Equation { .. }) {
+            return Some(r);
+        }
+        at += n;
+        if at > ch {
+            return None;
+        }
+    }
+    None
+}
+
+fn insert_equation(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "text.insertEquation";
+    let latex = str_param(p, "latex").unwrap_or("").trim().trim_matches('$').to_owned();
+    let display = p.get("display").and_then(Value::as_bool).unwrap_or(false);
+    if s.doc()?.selection.text.is_none() {
+        // No caret: a new text box to hold it, edited at once.
+        s.execute("insert.textBox", &json!({}))?;
+        if s.doc()?.selection.text.is_none() {
+            return Err(bad(cmd, "there is no text to put the equation in"));
+        }
+    }
+    let shape = s.doc()?.selection.text.as_ref().map(|t| t.shape).ok_or_else(|| bad(cmd, "no text"))?;
+    let at = super::text::edit_text(s, move |body, t| {
+        let (a, b) = t.ordered();
+        let mut at = ed::delete(body, a, b);
+        let props = ed::props_at(body, at);
+        if display && at.1 > 0 {
+            at = ed::insert(body, at, "\n", Some(props.clone()));
+        }
+        let src = TextBody {
+            paragraphs: vec![deckcraft_model::text::Paragraph { runs: vec![equation_run(&latex, display, props.clone())], ..Default::default() }],
+            ..Default::default()
+        };
+        let mut c = ed::insert_body(body, at, &src);
+        if display {
+            let rest = body.paragraphs.get(c.0).map_or(0, deckcraft_model::text::Paragraph::char_len);
+            if let Some(par) = body.paragraphs.get_mut(at.0) {
+                display_paragraph(par, true);
+            }
+            // `$$…$$` ends its line: what follows starts a new one, aligned as before.
+            let _ = rest;
+            c = ed::insert(body, c, "\n", Some(props));
+            if let Some(par) = body.paragraphs.get_mut(c.0) {
+                display_paragraph(par, false);
+            }
+        }
+        t.anchor = c;
+        t.caret = c;
+        at
+    })?;
+    if str_param(p, "latex").is_none_or(|l| l.trim().is_empty()) {
+        s.ui_requests.push(crate::UiRequest::Dialog { id: "equation".into(), params: json!({"id": shape, "para": at.0, "ch": at.1}) });
+    }
+    Ok(json!({"id": shape, "para": at.0, "ch": at.1}))
+}
+
+/// A displayed equation's paragraph: centred, with a little space above and below as beamer
+/// leaves around displays (`\abovedisplayskip`); `false` makes it an ordinary paragraph again.
+fn display_paragraph(par: &mut deckcraft_model::text::Paragraph, display: bool) {
+    use deckcraft_model::text::Spacing;
+    par.props.align = display.then_some(Align::Center);
+    par.props.space_before = display.then_some(Spacing::Pct(30.0));
+    par.props.space_after = display.then_some(Spacing::Pct(30.0));
+}
+
+fn location(p: &Value, cmd: &str) -> Result<(deckcraft_model::ShapeId, usize, usize)> {
+    let id = id_param(p, "id", cmd)?.ok_or_else(|| bad(cmd, "`id` is required"))?;
+    let n = |k: &str| p.get(k).and_then(Value::as_u64).and_then(|v| usize::try_from(v).ok()).ok_or_else(|| bad(cmd, format!("`{k}` is required")));
+    Ok((id, n("para")?, n("ch")?))
+}
+
+fn set_equation(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "text.setEquation";
+    let (id, para, ch) = location(p, cmd)?;
+    let latex = str_param(p, "latex").map(|l| l.trim().trim_matches('$').to_owned());
+    let display = p.get("display").and_then(Value::as_bool);
+    edit_shapes(s, &json!({"ids": [id]}), cmd, |sh| {
+        let body = sh.text.as_mut().ok_or_else(|| bad(cmd, "the shape has no text"))?;
+        let run = equation_at(body, para, ch).ok_or_else(|| bad(cmd, "no equation there"))?;
+        if let RunKind::Equation { latex: l, display: d } = &mut run.kind {
+            if let Some(new) = &latex {
+                l.clone_from(new);
+                run.text.clone_from(new);
+            }
+            if let Some(v) = display {
+                *d = v;
+            }
+        }
+        if let (Some(v), Some(par)) = (display, body.paragraphs.get_mut(para)) {
+            display_paragraph(par, v);
+        }
+        Ok(())
+    })
+}
+
+/// The shape `id` of the current slide (or of any slide).
+fn find_shape(doc: &deckcraft_model::Presentation, id: deckcraft_model::ShapeId) -> Option<&Shape> {
+    doc.slides.iter().find_map(|sl| deckcraft_model::find_shape(&sl.shapes, id))
+}
+
+fn get_equation(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "text.equation";
+    let (id, para, ch) = location(p, cmd)?;
+    let doc = &s.active().ok_or_else(|| bad(cmd, "no document"))?.doc;
+    let sh = find_shape(doc, id).ok_or_else(|| bad(cmd, "no such shape"))?;
+    let mut body = sh.text.clone().ok_or_else(|| bad(cmd, "the shape has no text"))?;
+    let run = equation_at(&mut body, para, ch).ok_or_else(|| bad(cmd, "no equation there"))?.clone();
+    let RunKind::Equation { latex, display } = &run.kind else { return Err(bad(cmd, "no equation there")) };
+    // The size it is typeset at: the run's own, else 18 pt (what layout falls back to).
+    let size = run.props.size.unwrap_or(18.0);
+    let mut found = deckcraft_tex::equation(deckcraft_tex::preamble(doc), latex, size * deckcraft_tex::TEX_PT_PER_BP, *display);
+    if let Some(secs) = f64_param(p, "wait").filter(|v| *v > 0.0) {
+        deckcraft_tex::wait_idle(Duration::from_secs_f64(secs.min(600.0)));
+        found = deckcraft_tex::equation(deckcraft_tex::preamble(doc), latex, size * deckcraft_tex::TEX_PT_PER_BP, *display);
+    }
+    let state = match &found {
+        deckcraft_tex::EqLookup::Typeset(..) => "typeset",
+        deckcraft_tex::EqLookup::Pending => "pending",
+        deckcraft_tex::EqLookup::Failed(_) => "failed",
+    };
+    let messages: Vec<Value> = found.messages().iter().map(|m| json!({"error": m.error, "text": m.text})).collect();
+    let mut out = json!({"latex": latex, "display": display, "state": state, "messages": messages});
+    if let Some(t) = found.tex() {
+        out["width"] = json!(t.width);
+        out["height"] = json!(t.height);
+        out["depth"] = json!(t.depth);
+    }
+    Ok(out)
+}
+
+fn edit_equation(s: &mut Session, p: &Value) -> Result<Value> {
+    let (id, para, ch) = location(p, "text.editEquation")?;
+    s.ui_requests.push(crate::UiRequest::Dialog { id: "equation".into(), params: json!({"id": id, "para": para, "ch": ch}) });
+    Ok(Value::Null)
 }

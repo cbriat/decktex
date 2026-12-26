@@ -24,9 +24,23 @@ pub const DEFAULT_PREAMBLE: &str = "\\documentclass[11pt,aspectratio=169]{beamer
 \\usepackage{lmodern}\n\
 \\usepackage{amsmath,amssymb}\n";
 
+/// How a box's source is set.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum BoxMode {
+    /// Paragraphs in a top-aligned minipage as wide as the box.
+    #[default]
+    Text,
+    /// An equation in the line: `$…$`.
+    Inline,
+    /// A displayed equation: `$\displaystyle …$`.
+    Display,
+}
+
 /// One LaTeX box to typeset.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BoxSpec {
+    /// How its source is set.
+    pub mode: BoxMode,
     /// The shape's id.
     pub shape: u32,
     /// The LaTeX source of its text.
@@ -101,16 +115,17 @@ pub fn deck_document(preamble: &str, boxes: &[BoxSpec]) -> DeckDocument {
         let size = if b.size_pt.is_finite() { b.size_pt.clamp(2.0, 400.0) } else { 11.0 };
         let refused = refusal(&b.source).is_some();
         let source = if refused { "" } else { b.source.trim_end_matches(['\n', '\r']) };
-        text.push_str(&format!(
-            "\\setbox0=\\hbox{{\\begin{{minipage}}[t]{{{}pt}}\\fontsize{{{}}}{{{}}}\\selectfont\n",
-            num(width_pt),
-            num(size),
-            num(size * 1.2)
-        ));
+        let font = format!("\\fontsize{{{}}}{{{}}}\\selectfont", num(size), num(size * 1.2));
+        let (open, close) = match b.mode {
+            BoxMode::Text => (format!("\\setbox0=\\hbox{{\\begin{{minipage}}[t]{{{}pt}}{font}\n", num(width_pt)), "\n\\end{minipage}}\n"),
+            BoxMode::Inline => (format!("\\setbox0=\\hbox{{{font}$\n"), "\n$}\n"),
+            BoxMode::Display => (format!("\\setbox0=\\hbox{{{font}$\\displaystyle\n"), "\n$}\n"),
+        };
+        text.push_str(&open);
         line += 1;
         let first = line + 1;
         text.push_str(source);
-        text.push_str("\n\\end{minipage}}\n");
+        text.push_str(close);
         line += source.lines().count().max(1) as u32;
         lines.push(if refused { None } else { Some((first, line)) });
         text.push_str(&format!(
@@ -156,7 +171,7 @@ mod tests {
     use super::*;
 
     fn spec(source: &str) -> BoxSpec {
-        BoxSpec { shape: 1, source: source.into(), width_bp: 300.0, size_pt: 11.0 }
+        BoxSpec { mode: BoxMode::Text, shape: 1, source: source.into(), width_bp: 300.0, size_pt: 11.0 }
     }
 
     #[test]

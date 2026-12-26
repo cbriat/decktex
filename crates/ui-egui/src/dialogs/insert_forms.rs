@@ -167,38 +167,147 @@ pub(crate) mod rename_layout {
     }
 }
 
-/// The linear equation insertion form.
+/// The equation editor: the LaTeX of one equation in a text (`$…$`, or `$$…$$` on its own
+/// line), applied a moment after typing stops, with TeX's messages. Modeless.
 pub(crate) mod equation {
     use super::{Context, DialogFields, DialogHost, HostedParamDialog, Param, ParamKind, ParamResult, SlideApp, Value, form, json};
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
 
-    /// Opens the equation editor with its linear notation guide.
-    pub(crate) fn open(_: &SlideApp, ctx: &Context, _: &Value) -> HostedParamDialog {
+    const SETTLE: Duration = Duration::from_millis(400);
+    static TYPED: Mutex<Option<(String, bool, Instant)>> = Mutex::new(None);
+
+    /// (shape, paragraph, character) of the equation the editor is for.
+    fn place(fields: &DialogFields) -> Option<(u32, usize, usize)> {
+        let n = |k: &str| fields.number(k).filter(|v| *v >= 0.0).map(|v| v as u64);
+        Some((u32::try_from(n("id")?).ok()?, usize::try_from(n("para")?).ok()?, usize::try_from(n("ch")?).ok()?))
+    }
+
+    /// The equation's current LaTeX and style, from the document.
+    fn current(app: &mut SlideApp, at: (u32, usize, usize)) -> Option<(String, bool, Vec<(bool, String)>)> {
+        let r = app.run("text.equation", json!({"id": at.0, "para": at.1, "ch": at.2})).ok()?;
+        let messages = r.get("messages").and_then(Value::as_array).map(|a| {
+            a.iter()
+                .map(|m| (m.get("error").and_then(Value::as_bool).unwrap_or(false), m.get("text").and_then(Value::as_str).unwrap_or("").to_owned()))
+                .collect()
+        });
+        Some((r.get("latex")?.as_str()?.to_owned(), r.get("display").and_then(Value::as_bool).unwrap_or(false), messages.unwrap_or_default()))
+    }
+
+    pub(crate) fn open(app: &SlideApp, ctx: &Context, params: &Value) -> HostedParamDialog {
+        let n = |k: &str| params.get(k).and_then(Value::as_u64).unwrap_or(0) as f64;
+        let mut fields = DialogFields::new();
+        fields.set("id", n("id"));
+        fields.set("para", n("para"));
+        fields.set("ch", n("ch"));
+        // The source as the document has it (read without a command: `open` can't mutate).
+        let at = (n("id") as u32, n("para") as usize, n("ch") as usize);
+        let (latex, display) = app
+            .session
+            .active()
+            .and_then(|d| d.doc.slides.iter().find_map(|s| deckcraft_model::find_shape(&s.shapes, deckcraft_model::ShapeId(at.0))))
+            .and_then(|sh| sh.text.as_ref())
+            .and_then(|b| b.paragraphs.get(at.1))
+            .and_then(|p| {
+                let mut c = 0;
+                p.runs.iter().find_map(|r| {
+                    let hit = (c == at.2).then(|| match &r.kind {
+                        deckcraft_model::text::RunKind::Equation { latex, display } => Some((latex.clone(), *display)),
+                        _ => None,
+                    });
+                    c += r.char_len();
+                    hit.flatten()
+                })
+            })
+            .unwrap_or_default();
+        fields.set("latex", latex);
+        fields.set("display", display);
+        if let Ok(mut t) = TYPED.lock() {
+            *t = None;
+        }
+        let messages = Param::custom("messages", tl!("TeX"), move |ui, fields, _| {
+            let shown = ui.vertical(|ui| {
+                let busy = deckcraft_engine::tex::busy();
+                if busy {
+                    ui.weak(tl!("Typesetting…"));
+                }
+                let list: Vec<(bool, String)> = fields
+                    .text("messagesText")
+                    .map(|t| t.lines().filter(|l| !l.is_empty()).map(|l| (l.starts_with('!'), l.trim_start_matches('!').to_owned())).collect())
+                    .unwrap_or_default();
+                if list.is_empty() && !busy {
+                    ui.weak(tl!("No messages."));
+                }
+                for (error, text) in list.iter().take(8) {
+                    let color = if *error { ui.visuals().error_fg_color } else { ui.visuals().warn_fg_color };
+                    ui.colored_label(color, text);
+                }
+            });
+            shown.response
+        })
+        .full_width();
         form(
             ctx,
             "equation",
             "Equation",
-            DialogFields::new(),
+            fields,
             vec![
-                Param::read_only_text("note", "", tl!("Type an equation in linear form (e.g. a^2+b^2=c^2, x=(-b±√(b^2-4ac))/2a).")).full_width(),
-                Param::new("eq", tl!("Equation"), ParamKind::text("")).hint(tl!("Equation")).full_width(),
+                Param::read_only_text("note", "", tl!("LaTeX, without dollars: \\frac{a}{b}, x^2, \\int_0^1 f(t)\\,dt.")).full_width(),
+                Param::new("latex", tl!("LaTeX"), ParamKind::text("")).multiline(4).hint(tl!("LaTeX")).full_width(),
+                Param::new("display", tl!("Display (own line)"), ParamKind::bool(false)),
+                messages,
             ],
-            "Insert",
+            "Done",
         )
+        .modeless()
     }
 
-    /// Inserts and formats a nonempty equation through registered commands.
-    pub(crate) fn finish(app: &mut SlideApp, result: &ParamResult, _: &mut DialogHost) -> Result<(), String> {
-        let text = result.fields.text("eq").unwrap_or_default();
-        if text.is_empty() {
-            return Ok(());
+    pub(crate) fn each_pass(app: &mut SlideApp, ctx: &Context, dialog: &mut HostedParamDialog) {
+        let fields = dialog.fields().clone();
+        let Some(at) = place(&fields) else { return };
+        let latex = fields.text("latex").unwrap_or_default().to_owned();
+        let display = fields.bool("display").unwrap_or(false);
+        let Some((have, have_display, messages)) = current(app, at) else { return };
+        // TeX's messages, kept in a hidden field the messages row reads.
+        let text: String = messages.iter().map(|(e, t)| format!("{}{t}\n", if *e { "!" } else { "" })).collect();
+        if dialog.fields().text("messagesText") != Some(text.as_str()) {
+            dialog.set_field("messagesText", text.into());
         }
-        let pretty = crate::dialogs::equation::pretty_equation(text);
-        let size = app.session.active().map(|s| s.doc.slide_size).unwrap_or(deckcraft_model::defaults::WIDE);
-        app.run("insert.textBox", json!({"rect": [size.width / 2.0 - 150.0, size.height / 2.0 - 25.0, 300, 50], "text": pretty}))?;
-        app.run("text.exit", json!({}))?;
-        app.run("format.font", json!({"family": "Liberation Serif"}))?;
-        app.run("format.italic", json!({"on": true}))?;
-        app.run("format.size", json!({"size": 28})).map(|_| ())
+        if latex == have && display == have_display {
+            if deckcraft_engine::tex::busy() {
+                ctx.request_repaint_after(Duration::from_millis(100));
+            }
+            return;
+        }
+        let settled = {
+            let Ok(mut t) = TYPED.lock() else { return };
+            match t.as_ref() {
+                Some((s, d, since)) if *s == latex && *d == display => since.elapsed() >= SETTLE,
+                _ => {
+                    *t = Some((latex.clone(), display, Instant::now()));
+                    false
+                }
+            }
+        };
+        if !settled {
+            ctx.request_repaint_after(SETTLE);
+            return;
+        }
+        if let Err(e) = app.run("text.setEquation", json!({"id": at.0, "para": at.1, "ch": at.2, "latex": latex, "display": display})) {
+            log::warn!("equation editor: {e}");
+        }
+    }
+
+    pub(crate) fn finish(app: &mut SlideApp, result: &ParamResult, _: &mut DialogHost) -> Result<(), String> {
+        let Some(at) = place(&result.fields) else { return Ok(()) };
+        let latex = result.fields.text("latex").unwrap_or_default().to_owned();
+        let display = result.fields.bool("display").unwrap_or(false);
+        if let Some((have, have_display, _)) = current(app, at)
+            && (have != latex || have_display != display)
+        {
+            app.run("text.setEquation", json!({"id": at.0, "para": at.1, "ch": at.2, "latex": latex, "display": display}))?;
+        }
+        Ok(())
     }
 }
 

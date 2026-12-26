@@ -43,6 +43,10 @@ impl Session {
                         if !self.edit_text_at(id, p)? {
                             return Ok(Value::Null);
                         }
+                        // On an equation: its editor, not a word selection.
+                        if let Some((para, ch)) = self.equation_under(p) {
+                            return self.execute("text.editEquation", &json!({"id": id, "para": para, "ch": ch}));
+                        }
                         self.execute("text.selectWord", &json!({}))
                     }
                     ShapeKind::Group { .. } => {
@@ -223,5 +227,19 @@ impl Session {
         }
         self.tool.drag = Some(Drag::TableBorder { id, column, index, start, size, frame, moved: false });
         Ok(())
+    }
+}
+
+impl Session {
+    /// The equation (paragraph, character) drawn under slide point `p` in the text being edited.
+    pub(crate) fn equation_under(&self, p: Point) -> Option<(usize, usize)> {
+        let st = self.active()?;
+        let t = st.selection.text.as_ref()?;
+        let (l, m) = crate::cmd::text::text_frame(st, t)?;
+        let q = m.inverse() * p;
+        l.equations
+            .iter()
+            .find(|e| q.x >= e.x && q.x <= e.x + e.width && q.y >= e.baseline - e.height && q.y <= e.baseline + e.depth)
+            .map(|e| (e.para, e.ch))
     }
 }

@@ -62,6 +62,8 @@ pub(crate) struct Style {
     major: bool,
     /// Pair kerning on: `a:rPr/@kern` is set and the size reaches it.
     pub(crate) kern: bool,
+    /// The run is an equation: one object character drawn from TeX's result.
+    pub(crate) equation: Option<EqObject>,
 }
 
 /// One character of a paragraph after shaping.
@@ -182,6 +184,41 @@ pub(crate) fn make_style(ctx: &Ctx, r: &RunProps, scale: f64, prompt: Option<Rgb
         sym: r.font_sym.as_deref().map(|f| ctx.master.theme.font(f)).filter(|f| !f.trim().is_empty()),
         major,
         kern: r.kern.is_some_and(|k| k > 0.0 && size + 1e-6 >= k * scale),
+        equation: None,
+    }
+}
+
+/// An equation as one object in the line, in layout units (TeX's box at the run's size, times
+/// the autofit scale).
+#[derive(Clone, Debug)]
+pub(crate) struct EqObject {
+    /// TeX's result; `None` while it is typeset or when it failed.
+    pub(crate) tex: Option<Arc<deckcraft_tex::TexBox>>,
+    pub(crate) width: f64,
+    pub(crate) height: f64,
+    pub(crate) depth: f64,
+    /// Layout units per PostScript point of TeX's result.
+    pub(crate) scale: f64,
+    pub(crate) failed: bool,
+}
+
+impl EqObject {
+    /// The equation `latex` at `size` points (before autofit `scale`), typeset with the deck's
+    /// preamble; a placeholder of about the right size until TeX's result is there.
+    pub(crate) fn new(ctx: &Ctx, latex: &str, display: bool, size: f64, scale: f64) -> EqObject {
+        let preamble = deckcraft_tex::preamble(ctx.pres);
+        // DeckCraft sizes are PostScript points; TeX's are TeX points.
+        let found = deckcraft_tex::equation(preamble, latex, size * deckcraft_tex::TEX_PT_PER_BP, display);
+        match found.tex() {
+            Some(t) => {
+                EqObject { tex: Some(t.clone()), width: t.width * scale, height: t.height * scale, depth: t.depth * scale, scale, failed: false }
+            }
+            None => {
+                let chars = latex.chars().filter(|c| !c.is_whitespace()).count().clamp(1, 40) as f64;
+                let failed = matches!(found, deckcraft_tex::EqLookup::Failed(_));
+                EqObject { tex: None, width: size * scale * 0.45 * chars, height: size * scale * 0.7, depth: size * scale * 0.2, scale, failed }
+            }
+        }
     }
 }
 

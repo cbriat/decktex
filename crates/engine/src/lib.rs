@@ -43,6 +43,25 @@ pub use deckcraft_pdf as pdf;
 pub use deckcraft_render as render;
 pub use deckcraft_tex as tex;
 
+/// Load the TeX installation's Latin Modern fonts into the font database (in the background), so
+/// LaTeX decks' text is set in the same fonts as their equations. `wait` until they are loaded.
+pub fn load_tex_fonts(wait: bool) {
+    let spawned = std::thread::Builder::new().name("tex-fonts".into()).spawn(|| {
+        let files = deckcraft_tex::latin_modern_font_data();
+        let db = deckcraft_fonts::FontDb::global();
+        for bytes in files {
+            db.add_font(bytes);
+        }
+    });
+    match spawned {
+        Ok(h) if wait => {
+            let _ = h.join();
+        }
+        Ok(_) => {}
+        Err(e) => log::warn!("LaTeX fonts: {e}"),
+    }
+}
+
 /// Call first in an application's `main`: `Some(code)` when this process was started as the TeX
 /// engine's worker (LaTeX boxes) and has finished; exit with that code.
 pub fn tex_worker_entry() -> Option<std::process::ExitCode> {

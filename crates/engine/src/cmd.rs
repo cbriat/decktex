@@ -169,6 +169,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(reuse::specs());
         v.extend(insert::specs());
         v.extend(latex::specs());
+        v.extend(latex::equation_specs());
         v.extend(smartart::specs());
         v.extend(shape::specs());
         v.extend(background::specs());
