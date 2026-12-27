@@ -5,7 +5,7 @@
 pub const NAME: &str = "DeckTeX";
 
 /// DeckTeX's version: its releases are numbered on their own.
-pub const VERSION: &str = "0.1.0";
+pub const VERSION: &str = "0.1.1";
 
 /// "0.1.0 (based on DeckCraft 0.21.0)": DeckTeX's version and the DeckCraft version `deckcraft`
 /// it is built on.
