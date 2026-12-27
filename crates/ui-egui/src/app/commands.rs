@@ -341,6 +341,7 @@ impl SlideApp {
             "app.insertVideoDialog" => self.pick_and_insert("video", "insert.video"),
             "app.insertOnlineVideo" => return crate::online_video::command(self, p),
             "app.onlineVideoStatus" => return Ok(crate::online_video::status(self)),
+            "app.onlineVideoCancel" => return crate::online_video::cancel(self),
             "app.saveAsDialog" => self.save_as_dialog("deckcraft"),
             "app.exportDialog" => self.open_dialog("export", p.clone()),
             "app.pasteSpecial" => self.open_dialog("pasteSpecial", p.clone()),

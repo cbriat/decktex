@@ -76,12 +76,13 @@ pub static UI_COMMANDS: &[UiCommand] = &[
     UiCommand {
         id: "app.insertOnlineVideo",
         label: "Online Video…",
-        params: "{url?: string (without: the dialog), from?, to?: seconds or m:ss (the part to keep), height?: 480|720|1080|0 (best; default 720)} → {started} : downloads the video with the user's yt-dlp in the background and embeds it, crediting the source in its alternative text; app.onlineVideoStatus follows it",
+        params: "{url?: string (without: the dialog), from?, to?: seconds or m:ss (the part to keep), height?: 360|480|720|1080|0 (best; default 720), compress?: none|standard|strong (ffmpeg re-encodes; a larger or non-H.264 download is re-encoded anyway)} → {started} : downloads the video with the user's yt-dlp in the background and embeds it, crediting the source in its alternative text; app.onlineVideoStatus follows it",
     },
+    UiCommand { id: "app.onlineVideoCancel", label: "Cancel Video Download", params: "{} → {cancelled}" },
     UiCommand {
         id: "app.onlineVideoStatus",
         label: "Online Video Status",
-        params: "{} → {check, download: {state: idle|checking|checked|downloading|inserting|done|failed, …}}",
+        params: "{} → {check, download: {state: idle|checking|checked|downloading|converting|inserting|done|failed, progress?: 0-1, …}}",
     },
     UiCommand { id: "app.saveAsDialog", label: "Save As…", params: "{}" },
     UiCommand { id: "app.exportDialog", label: "Export…", params: "{}" },

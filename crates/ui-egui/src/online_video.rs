@@ -2,7 +2,9 @@
 //!
 //! DeckCraft does not ship a downloader: it runs the user's own `yt-dlp` (and `ffmpeg`, which
 //! yt-dlp needs to join video and sound and to cut a part out) in the background, then inserts the
-//! file it wrote as any video file is inserted. The link, the author and the licence go into the
+//! file it wrote as any video file is inserted. When asked to, or when the file came out larger than
+//! the chosen height or not in H.264, ffmpeg re-encodes it (H.264 and AAC, scaled down to that
+//! height) so it is small and plays everywhere. The link, the author and the licence go into the
 //! video's alternative text, so the source stays credited. The browser version cannot run
 //! programs and says so.
 
@@ -18,8 +20,42 @@ pub(crate) struct Request {
     /// The part to keep, in seconds from the start (`None`: from the start / to the end).
     pub from: Option<f64>,
     pub to: Option<f64>,
-    /// The highest picture height to download (480, 720, 1080; 0: the best there is).
+    /// The highest picture height (360, 480, 720, 1080; 0: the best there is).
     pub height: u32,
+    /// How hard ffmpeg compresses it (none: as downloaded, unless it must be re-encoded).
+    pub compress: Compress,
+}
+
+/// How strongly a downloaded video is re-encoded.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Compress {
+    /// As downloaded (re-encoded only when larger than asked or not H.264).
+    #[default]
+    None,
+    /// H.264 at a quality hard to tell from the original (CRF 23).
+    Standard,
+    /// A much smaller file, softer picture (CRF 28).
+    Strong,
+}
+
+impl Compress {
+    pub(crate) fn parse(s: &str) -> Result<Compress, String> {
+        match s {
+            "" | "none" => Ok(Compress::None),
+            "standard" => Ok(Compress::Standard),
+            "strong" => Ok(Compress::Strong),
+            other => Err(format!("compress “{other}” isn't none, standard or strong")),
+        }
+    }
+
+    /// x264's constant rate factor: lower is better and larger.
+    #[cfg(any(test, not(target_arch = "wasm32")))]
+    fn crf(self) -> u8 {
+        match self {
+            Compress::Strong => 28,
+            Compress::None | Compress::Standard => 23,
+        }
+    }
 }
 
 /// What the site says about a video.
@@ -30,6 +66,9 @@ pub(crate) struct Info {
     pub duration: Option<f64>,
     pub license: Option<String>,
     pub url: String,
+    /// The downloaded version's picture height and video codec (after a download).
+    pub height: Option<u32>,
+    pub vcodec: String,
 }
 
 impl Info {
@@ -41,6 +80,8 @@ impl Info {
             duration: v.get("duration").and_then(Value::as_f64),
             license: v.get("license").and_then(Value::as_str).filter(|l| !l.trim().is_empty()).map(str::to_owned),
             url: Some(s("webpage_url")).filter(|u| !u.is_empty()).unwrap_or_else(|| s("original_url")),
+            height: v.get("height").and_then(Value::as_u64).and_then(|h| u32::try_from(h).ok()),
+            vcodec: s("vcodec"),
         }
     }
 
@@ -173,7 +214,10 @@ fn formats(height: u32, ffmpeg: bool) -> String {
 #[cfg(any(test, not(target_arch = "wasm32")))]
 /// yt-dlp's arguments to download `req` into `dir` as `name.mp4`, printing the video's details.
 pub(crate) fn download_args(req: &Request, tools: &Tools, dir: &std::path::Path, name: &str) -> Result<Vec<String>, String> {
-    let mut args: Vec<String> = ["--no-playlist", "--no-warnings", "--no-progress", "--dump-json", "--no-simulate"].map(String::from).to_vec();
+    let mut args: Vec<String> = ["--no-playlist", "--no-warnings", "--dump-json", "--no-simulate", "--progress", "--newline", "--progress-template"]
+        .map(String::from)
+        .to_vec();
+    args.push(format!("download:{PROGRESS} %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.total_bytes_estimate)s"));
     args.push("-f".into());
     args.push(formats(req.height, tools.ffmpeg.is_some()));
     if let Some(ffmpeg) = &tools.ffmpeg {
@@ -203,12 +247,59 @@ pub(crate) fn download_args(req: &Request, tools: &Tools, dir: &std::path::Path,
 }
 
 #[cfg(any(test, not(target_arch = "wasm32")))]
+/// The mark of yt-dlp's progress lines, as `download_args` asks for them.
+const PROGRESS: &str = "DCPROGRESS";
+
+/// The fraction a progress line of yt-dlp (`DCPROGRESS done total estimate`) or ffmpeg
+/// (`out_time_us=…`, against `seconds` of output) gives.
+pub(crate) fn progress_of(line: &str, seconds: Option<f64>) -> Option<f32> {
+    if let Some(rest) = line.strip_prefix(PROGRESS) {
+        let n: Vec<Option<f64>> = rest.split_whitespace().map(|w| w.parse::<f64>().ok()).collect();
+        let done = n.first().copied().flatten()?;
+        let total = n.get(1).copied().flatten().or_else(|| n.get(2).copied().flatten()).filter(|t| *t > 0.0)?;
+        return Some((done / total).clamp(0.0, 1.0) as f32);
+    }
+    let us = line.strip_prefix("out_time_us=").or_else(|| line.strip_prefix("out_time_ms="))?.trim().parse::<f64>().ok()?;
+    let seconds = seconds.filter(|s| *s > 0.0)?;
+    Some((us / 1_000_000.0 / seconds).clamp(0.0, 1.0) as f32)
+}
+
 /// A file name from a title: no path separators or control characters, not too long.
 pub(crate) fn file_name(title: &str) -> String {
     let clean: String = title.chars().map(|c| if c.is_control() || "/\\:*?\"<>|".contains(c) { ' ' } else { c }).collect();
     let clean = clean.split_whitespace().collect::<Vec<_>>().join(" ");
     let clean: String = clean.chars().take(80).collect();
     if clean.is_empty() { "Online video".to_owned() } else { clean }
+}
+
+/// Does the downloaded video (`info`) need ffmpeg: asked to compress, larger than the chosen
+/// height, or not H.264?
+pub(crate) fn needs_encoding(req: &Request, info: &Info) -> bool {
+    let codec = info.vcodec.to_ascii_lowercase();
+    let h264 = codec.starts_with("avc") || codec.starts_with("h264");
+    req.compress != Compress::None || (req.height > 0 && info.height.is_some_and(|h| h > req.height)) || (!codec.is_empty() && !h264)
+}
+
+/// ffmpeg's arguments to re-encode `input` into `output`: H.264 and AAC, no taller than `height`
+/// (0: as tall as it is), at `compress`'s quality, ready to play before it is all read.
+#[cfg(any(test, not(target_arch = "wasm32")))]
+pub(crate) fn encode_args(input: &std::path::Path, output: &std::path::Path, height: u32, compress: Compress) -> Vec<String> {
+    let mut args: Vec<String> = ["-y", "-loglevel", "error", "-i"].map(String::from).to_vec();
+    args.push(input.to_string_lossy().into_owned());
+    if height > 0 {
+        // Never up: a smaller original keeps its size. An even width keeps x264 happy.
+        args.push("-vf".into());
+        args.push(format!("scale=-2:min(ih\\,{height})"));
+    }
+    for a in ["-c:v", "libx264", "-preset", "medium", "-crf"] {
+        args.push(a.into());
+    }
+    args.push(compress.crf().to_string());
+    for a in ["-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", "-progress", "pipe:1", "-nostats"] {
+        args.push(a.into());
+    }
+    args.push(output.to_string_lossy().into_owned());
+    args
 }
 
 /// Where a background job is.
@@ -219,10 +310,14 @@ pub(crate) enum Stage {
     Checking(String),
     Checked(String, Result<Info, String>),
     Downloading(String),
+    /// ffmpeg re-encoding the download.
+    Converting(String),
+    /// Ready to insert; `note` says what did not go as asked.
     Downloaded {
         path: PathBuf,
         dir: PathBuf,
         info: Info,
+        note: Option<String>,
     },
     /// The reason, and whether the status bar has shown it.
     Failed {
@@ -246,6 +341,7 @@ impl Stage {
             }
             Stage::Checked(url, Err(e)) => json!({"state": "checked", "url": url, "error": e}),
             Stage::Downloading(url) => json!({"state": "downloading", "url": url}),
+            Stage::Converting(url) => json!({"state": "converting", "url": url}),
             Stage::Downloaded { info, .. } => json!({"state": "inserting", "title": info.title}),
             Stage::Failed { error, .. } => json!({"state": "failed", "error": error}),
             Stage::Done { id, title } => json!({"state": "done", "id": id, "title": title}),
@@ -258,6 +354,12 @@ impl Stage {
 pub(crate) struct Jobs {
     pub check: Arc<Mutex<Stage>>,
     pub download: Arc<Mutex<Stage>>,
+    /// How far the current download or conversion is (0–1), when the program says.
+    pub progress: Arc<Mutex<Option<f32>>>,
+    /// Set to stop the download (the running program is killed).
+    pub cancel: Arc<std::sync::atomic::AtomicBool>,
+    /// The percentage the status bar shows last.
+    pub shown: Arc<Mutex<Option<u32>>>,
     /// The window to wake when a job ends.
     pub ctx: Option<egui::Context>,
 }
@@ -274,14 +376,95 @@ pub(crate) fn get(slot: &Arc<Mutex<Stage>>) -> Stage {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn run(tools: &Tools, args: &[String]) -> Result<String, String> {
-    let out = std::process::Command::new(&tools.yt_dlp)
+    run_program(&tools.yt_dlp, args)
+}
+
+/// Runs `program`, handing each line it prints to `line` as it comes, and kills it when `cancel`
+/// is set. Its other output lines, or the last error line it printed.
+#[cfg(not(target_arch = "wasm32"))]
+fn run_watched(
+    program: &std::path::Path,
+    args: &[String],
+    cancel: &std::sync::atomic::AtomicBool,
+    mut line: impl FnMut(&str),
+) -> Result<String, String> {
+    use std::io::{BufRead as _, Read as _};
+    use std::process::Stdio;
+    use std::sync::atomic::Ordering;
+    let name = program.file_name().map_or_else(|| "the program".to_owned(), |n| n.to_string_lossy().into_owned());
+    let mut child = std::process::Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("{name} could not start: {e}"))?;
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    let out = child.stdout.take().map(|stdout| {
+        std::thread::spawn(move || {
+            for l in std::io::BufReader::new(stdout).lines().map_while(Result::ok) {
+                if tx.send(l).is_err() {
+                    break;
+                }
+            }
+        })
+    });
+    let err = child.stderr.take().map(|mut stderr| {
+        std::thread::spawn(move || {
+            let mut text = String::new();
+            let _ = stderr.read_to_string(&mut text);
+            text
+        })
+    });
+    let mut kept = String::new();
+    let mut take = |l: String, kept: &mut String| {
+        line(&l);
+        if !l.starts_with(PROGRESS) && !l.contains('=') || l.starts_with('{') {
+            kept.push_str(&l);
+            kept.push('\n');
+        }
+    };
+    let status = loop {
+        while let Ok(l) = rx.try_recv() {
+            take(l, &mut kept);
+        }
+        if cancel.load(Ordering::Relaxed) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("cancelled".to_owned());
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(100)),
+            Err(e) => return Err(format!("{name}: {e}")),
+        }
+    };
+    if let Some(t) = out {
+        let _ = t.join();
+    }
+    while let Ok(l) = rx.try_recv() {
+        take(l, &mut kept);
+    }
+    if !status.success() {
+        let err = err.and_then(|t| t.join().ok()).unwrap_or_default();
+        let last = err.lines().rev().find(|l| l.contains("ERROR")).or_else(|| err.lines().rev().find(|l| !l.trim().is_empty())).unwrap_or("failed");
+        return Err(last.trim().trim_start_matches("ERROR:").trim().to_owned());
+    }
+    Ok(kept)
+}
+
+/// Runs `program` with `args`: its output, or the last error line it printed.
+#[cfg(not(target_arch = "wasm32"))]
+fn run_program(program: &std::path::Path, args: &[String]) -> Result<String, String> {
+    let name = program.file_name().map_or_else(|| "the program".to_owned(), |n| n.to_string_lossy().into_owned());
+    let out = std::process::Command::new(program)
         .args(args)
         .stdin(std::process::Stdio::null())
         .output()
-        .map_err(|e| format!("yt-dlp could not start: {e}"))?;
+        .map_err(|e| format!("{name} could not start: {e}"))?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
-        let line = err.lines().rev().find(|l| l.contains("ERROR")).or_else(|| err.lines().last()).unwrap_or("yt-dlp failed");
+        let line = err.lines().rev().find(|l| l.contains("ERROR")).or_else(|| err.lines().rev().find(|l| !l.trim().is_empty())).unwrap_or("failed");
         return Err(line.trim().trim_start_matches("ERROR:").trim().to_owned());
     }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
@@ -324,7 +507,7 @@ impl Jobs {
     /// Starts downloading `req`; the window's pass inserts the file when it is there.
     pub(crate) fn download(&self, req: Request) -> Result<(), String> {
         let ctx = self.ctx.clone();
-        if matches!(get(&self.download), Stage::Downloading(_) | Stage::Downloaded { .. }) {
+        if matches!(get(&self.download), Stage::Downloading(_) | Stage::Converting(_) | Stage::Downloaded { .. }) {
             return Err("a video is already being downloaded".to_owned());
         }
         if !is_link(&req.url) {
@@ -347,17 +530,29 @@ impl Jobs {
             let args = download_args(&req, &tools, &dir, "video")?;
             set(&self.download, Stage::Downloading(req.url.clone()));
             let slot = self.download.clone();
+            let progress = self.progress.clone();
+            let cancel = self.cancel.clone();
+            cancel.store(false, std::sync::atomic::Ordering::Relaxed);
+            if let Ok(mut p) = progress.lock() {
+                *p = None;
+            }
             std::thread::spawn(move || {
                 // The site sometimes refuses a stream half-way (ffmpeg then fails): one more try
                 // from a clean folder before giving up.
-                let mut result = run(&tools, &args);
-                if result.is_err() {
+                let report = |fraction: Option<f32>| {
+                    if let (Some(f), Ok(mut p)) = (fraction, progress.lock()) {
+                        *p = Some(f);
+                    }
+                };
+                let watch = |l: &str| report(progress_of(l, None));
+                let mut result = run_watched(&tools.yt_dlp, &args, &cancel, watch);
+                if result.as_ref().is_err_and(|e| e != "cancelled") {
                     if let Ok(rd) = std::fs::read_dir(&dir) {
                         for e in rd.flatten() {
                             let _ = std::fs::remove_file(e.path());
                         }
                     }
-                    result = run(&tools, &args);
+                    result = run_watched(&tools.yt_dlp, &args, &cancel, watch);
                 }
                 let stage = match result {
                     Err(e) => {
@@ -373,10 +568,50 @@ impl Jobs {
                         });
                         match file {
                             Some(file) => {
+                                let mut note = None;
+                                let mut file = file;
+                                match (&tools.ffmpeg, needs_encoding(&req, &info)) {
+                                    (Some(ffmpeg), true) => {
+                                        set(&slot, Stage::Converting(req.url.clone()));
+                                        if let Some(ctx) = &ctx {
+                                            ctx.request_repaint();
+                                        }
+                                        let out = dir.join("encoded.mp4");
+                                        if let Ok(mut p) = progress.lock() {
+                                            *p = None;
+                                        }
+                                        // The length of what was downloaded: the part, else the video.
+                                        let seconds = match (req.from, req.to) {
+                                            (Some(a), Some(b)) => Some(b - a),
+                                            (None, Some(b)) => Some(b),
+                                            (Some(a), None) => info.duration.map(|d| d - a),
+                                            (None, None) => info.duration,
+                                        };
+                                        let watch = |l: &str| report(progress_of(l, seconds));
+                                        match run_watched(ffmpeg, &encode_args(&file, &out, req.height, req.compress), &cancel, watch) {
+                                            Ok(_) => {
+                                                let _ = std::fs::remove_file(&file);
+                                                file = out;
+                                            }
+                                            Err(e) if e == "cancelled" => note = Some("cancelled".to_owned()),
+                                            Err(e) => note = Some(format!("re-encoding failed ({e}); the video is as downloaded")),
+                                        }
+                                    }
+                                    (None, true) => note = Some("not re-encoded: ffmpeg is not installed".to_owned()),
+                                    _ => {}
+                                }
+                                if note.as_deref() == Some("cancelled") {
+                                    let _ = std::fs::remove_dir_all(&dir);
+                                    set(&slot, Stage::Failed { error: "cancelled".to_owned(), reported: false });
+                                    if let Some(ctx) = ctx {
+                                        ctx.request_repaint();
+                                    }
+                                    return;
+                                }
                                 let ext = file.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_else(|| "mp4".into());
                                 let named = dir.join(format!("{}.{ext}", file_name(&info.title)));
                                 let path = if std::fs::rename(&file, &named).is_ok() { named } else { file };
-                                Stage::Downloaded { path, dir, info }
+                                Stage::Downloaded { path, dir, info, note }
                             }
                             None => {
                                 let _ = std::fs::remove_dir_all(&dir);
@@ -395,11 +630,47 @@ impl Jobs {
     }
 }
 
-/// Inserts a finished download into the active presentation; reports failures in the status bar.
+impl Jobs {
+    /// Stops the download or conversion under way; `false` when there is none.
+    pub(crate) fn cancel_download(&self) -> bool {
+        let busy = matches!(get(&self.download), Stage::Downloading(_) | Stage::Converting(_));
+        if busy {
+            self.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        busy
+    }
+
+    /// The current fraction done, if known.
+    pub(crate) fn fraction(&self) -> Option<f32> {
+        self.progress.lock().ok().and_then(|p| *p)
+    }
+}
+
+/// Inserts a finished download into the active presentation; reports progress and failures in
+/// the status bar.
 pub(crate) fn pump(app: &mut crate::SlideApp) {
     let stage = get(&app.online_video.download);
+    if let Stage::Downloading(_) | Stage::Converting(_) = &stage {
+        // Progress comes from another thread: look again shortly.
+        if let Some(ctx) = &app.online_video.ctx {
+            ctx.request_repaint_after(std::time::Duration::from_millis(300));
+        }
+        let percent = app.online_video.fraction().map(|f| (f * 100.0).round() as u32);
+        let changed = app.online_video.shown.lock().map(|mut s| std::mem::replace(&mut *s, percent) != percent).unwrap_or(false);
+        if changed {
+            let what = if matches!(stage, Stage::Converting(_)) { "Converting the video" } else { "Downloading the video" };
+            app.set_status(match percent {
+                Some(p) => format!("{what}… {p}%"),
+                None => format!("{what}…"),
+            });
+        }
+    }
     match stage {
-        Stage::Downloaded { path, dir, info } => {
+        Stage::Downloaded { path, dir, info, note } => {
+            #[cfg(not(target_arch = "wasm32"))]
+            let bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+            #[cfg(target_arch = "wasm32")]
+            let bytes = 0u64;
             let result = app.run("insert.video", json!({"path": path.to_string_lossy()}));
             #[cfg(not(target_arch = "wasm32"))]
             let _ = std::fs::remove_dir_all(&dir);
@@ -409,7 +680,13 @@ pub(crate) fn pump(app: &mut crate::SlideApp) {
                 Ok(r) => {
                     let id = r.get("id").and_then(Value::as_u64).unwrap_or(0);
                     let _ = app.run("shape.altText", json!({"text": info.credit(), "ids": [id]}));
-                    app.set_status(format!("Inserted “{}”", info.title));
+                    let (w, h) = (r.get("width").and_then(Value::as_u64).unwrap_or(0), r.get("height").and_then(Value::as_u64).unwrap_or(0));
+                    let mut status = format!("Inserted “{}” ({w}×{h}, {:.1} MB)", info.title, bytes as f64 / 1_000_000.0);
+                    if let Some(note) = &note {
+                        status.push_str(": ");
+                        status.push_str(note);
+                    }
+                    app.set_status(status);
                     Stage::Done { id, title: info.title }
                 }
                 Err(e) => Stage::Failed { error: e, reported: false },
@@ -444,14 +721,24 @@ pub(crate) fn command(app: &mut crate::SlideApp, p: &Value) -> Result<Value, Str
         from: time("from")?,
         to: time("to")?,
         height: p.get("height").and_then(Value::as_u64).map_or(720, |h| h as u32),
+        compress: Compress::parse(p.get("compress").and_then(Value::as_str).unwrap_or(""))?,
     };
     app.online_video.download(req)?;
     Ok(json!({"started": true}))
 }
 
+/// `app.onlineVideoCancel`: stops the download under way.
+pub(crate) fn cancel(app: &crate::SlideApp) -> Result<Value, String> {
+    if app.online_video.cancel_download() { Ok(json!({"cancelled": true})) } else { Err("no video is being downloaded".into()) }
+}
+
 /// `app.onlineVideoStatus`: where the check and the download are.
 pub(crate) fn status(app: &crate::SlideApp) -> Value {
-    json!({"check": get(&app.online_video.check).json(), "download": get(&app.online_video.download).json()})
+    let mut download = get(&app.online_video.download).json();
+    if let (Some(f), Some("downloading" | "converting")) = (app.online_video.fraction(), download.get("state").and_then(Value::as_str)) {
+        download["progress"] = json!(f);
+    }
+    json!({"check": get(&app.online_video.check).json(), "download": download})
 }
 
 #[cfg(test)]
@@ -463,7 +750,37 @@ mod tests {
     }
 
     fn req(from: Option<f64>, to: Option<f64>) -> Request {
-        Request { url: "https://example.org/v".into(), from, to, height: 720 }
+        Request { url: "https://example.org/v".into(), from, to, height: 720, compress: Compress::None }
+    }
+
+    #[test]
+    fn a_download_is_re_encoded_only_when_it_has_to_be() {
+        let info = |height, vcodec: &str| Info { height: Some(height), vcodec: vcodec.into(), ..Default::default() };
+        let r = req(None, None);
+        assert!(!needs_encoding(&r, &info(720, "avc1.64001F")), "the asked-for size in H.264 stays as it is");
+        assert!(needs_encoding(&r, &info(1080, "avc1.64002A")), "larger than asked");
+        assert!(needs_encoding(&r, &info(720, "vp9")), "not H.264");
+        assert!(needs_encoding(&Request { compress: Compress::Strong, ..r.clone() }, &info(480, "avc1")), "asked to compress");
+    }
+
+    #[test]
+    fn encoding_scales_down_never_up_and_compresses_as_asked() {
+        let (i, o) = (std::path::Path::new("/t/in.mp4"), std::path::Path::new("/t/out.mp4"));
+        let args = encode_args(i, o, 480, Compress::Strong);
+        assert!(args.iter().any(|a| a.contains("min(ih") && a.contains("480")));
+        let crf = |a: &[String]| a.windows(2).find(|w| w[0] == "-crf").map(|w| w[1].parse::<u8>().unwrap()).unwrap();
+        assert!(crf(&args) > crf(&encode_args(i, o, 480, Compress::Standard)), "strong compresses more");
+        assert!(!encode_args(i, o, 0, Compress::Standard).iter().any(|a| a == "-vf"), "best quality keeps the size");
+        assert_eq!(args.last().map(String::as_str), Some("/t/out.mp4"));
+    }
+
+    #[test]
+    fn progress_reads_both_programs() {
+        assert_eq!(progress_of("DCPROGRESS 50 200 NA", None), Some(0.25));
+        assert_eq!(progress_of("DCPROGRESS 50 NA 100", None), Some(0.5), "the estimate stands in for an unknown total");
+        assert_eq!(progress_of("out_time_us=5000000", Some(10.0)), Some(0.5));
+        assert_eq!(progress_of("out_time_us=5000000", None), None);
+        assert_eq!(progress_of("frame=12", Some(10.0)), None);
     }
 
     #[test]
@@ -511,6 +828,7 @@ mod tests {
             url: "https://www.youtube.com/watch?v=aqz-KE-bpKQ".into(),
             license: Some("Creative Commons Attribution license (reuse allowed)".into()),
             duration: Some(635.0),
+            ..Default::default()
         };
         let credit = info.credit();
         assert!(credit.contains("Blender") && credit.contains("watch?v=") && credit.contains("Creative Commons"));

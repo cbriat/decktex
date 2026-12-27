@@ -632,10 +632,39 @@ pub(crate) mod online_video {
     /// The link typed last and when, so a check starts once typing pauses.
     static TYPED: Mutex<Option<(String, Instant)>> = Mutex::new(None);
 
-    pub(crate) fn open(_app: &SlideApp, ctx: &Context, _params: &Value) -> HostedParamDialog {
+    pub(crate) fn open(app: &SlideApp, ctx: &Context, _params: &Value) -> HostedParamDialog {
         if let Ok(mut t) = TYPED.lock() {
             *t = None;
         }
+        let jobs = app.online_video.clone();
+        let download = Param::custom("download", tl!("Download"), move |ui, _fields, _| {
+            use craft::ui::buttons::Button;
+            use craft::ui::contract::Show as _;
+            use craft::ui::display::{Shade, Text};
+            use craft::ui::runtime::env::Word;
+            let stage = get(&jobs.download);
+            let shown = ui.horizontal(|ui| {
+                let what = match stage {
+                    Stage::Downloading(_) => Some(tl!("Downloading")),
+                    Stage::Converting(_) => Some(tl!("Converting")),
+                    _ => None,
+                };
+                match what {
+                    Some(what) => {
+                        let percent = jobs.fraction().map_or_else(String::new, |f| format!(" {:.0}%", f * 100.0));
+                        Text::new(format!("{what}…{percent}")).show(ui);
+                        if Button::new(tl!("Cancel Download")).show(ui).clicked() {
+                            jobs.cancel_download();
+                        }
+                    }
+                    None => {
+                        Text::new(Word::plain(tl!("No download under way."))).shade(Shade::Muted).show(ui);
+                    }
+                }
+            });
+            shown.response
+        })
+        .full_width();
         let about = Param::custom("about", tl!("Video"), |ui, fields, _| {
             let text = fields.text("aboutText").unwrap_or_default().to_owned();
             use craft::ui::contract::Show as _;
@@ -661,6 +690,7 @@ pub(crate) mod online_video {
         .full_width();
         let quality = ParamKind::choice(
             vec![
+                ("360".into(), crate::i18n::t("360p (smallest file)").into()),
                 ("480".into(), crate::i18n::t("480p (smaller file)").into()),
                 ("720".into(), crate::i18n::t("720p").into()),
                 ("1080".into(), crate::i18n::t("1080p").into()),
@@ -679,6 +709,20 @@ pub(crate) mod online_video {
                 Param::new("from", tl!("From"), ParamKind::text("")).hint(tl!("start (m:ss)")),
                 Param::new("to", tl!("To"), ParamKind::text("")).hint(tl!("end (m:ss)")),
                 Param::new("height", tl!("Quality"), quality),
+                Param::new(
+                    "compress",
+                    tl!("Compression"),
+                    ParamKind::choice(
+                        vec![
+                            ("none".into(), crate::i18n::t("None (as downloaded)").into()),
+                            ("standard".into(), crate::i18n::t("Standard (re-encode, H.264)").into()),
+                            ("strong".into(), crate::i18n::t("Strong (re-encode, much smaller)").into()),
+                        ],
+                        Some("none".into()),
+                    ),
+                )
+                .tooltip(tl!("ffmpeg re-encodes the video at the chosen quality; a video larger than that, or not in H.264, is re-encoded anyway")),
+                download,
                 Param::read_only_text(
                     "note",
                     "",
@@ -691,6 +735,9 @@ pub(crate) mod online_video {
     }
 
     pub(crate) fn each_pass(app: &mut SlideApp, ctx: &Context, dialog: &mut HostedParamDialog) {
+        if matches!(get(&app.online_video.download), Stage::Downloading(_) | Stage::Converting(_)) {
+            ctx.request_repaint_after(Duration::from_millis(300));
+        }
         let url = dialog.fields().text("url").unwrap_or_default().trim().to_owned();
         // A check of the link once typing pauses, if it is not the one checked already.
         let checked_for = match get(&app.online_video.check) {
@@ -742,6 +789,7 @@ pub(crate) mod online_video {
             from: parse_time(fields.text("from").unwrap_or_default())?,
             to: parse_time(fields.text("to").unwrap_or_default())?,
             height: fields.text("height").and_then(|h| h.parse().ok()).unwrap_or(720),
+            compress: crate::online_video::Compress::parse(fields.text("compress").unwrap_or("none"))?,
         })
     }
 
