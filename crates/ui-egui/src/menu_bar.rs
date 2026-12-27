@@ -115,6 +115,7 @@ pub(crate) fn bar() -> MenuBar {
                 sep(),
                 item("app.insertPictureDialog", "Picture…"),
                 item("app.insertVideoDialog", "Video…"),
+                item("app.insertOnlineVideo", "Online Video…"),
                 item("app.insertAudioDialog", "Audio…"),
                 dialog("table", "Table…"),
                 item("insert.chart", "Chart"),

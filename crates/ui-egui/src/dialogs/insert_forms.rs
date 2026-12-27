@@ -619,3 +619,136 @@ pub(crate) mod latex_preamble {
         app.run("latex.setPreamble", json!({"preamble": preamble})).map(|_| ())
     }
 }
+
+/// The online video form: a link, the part to keep and the quality; the link is checked as it is
+/// typed (title, length, licence) before anything is downloaded.
+pub(crate) mod online_video {
+    use super::{Context, DialogFields, DialogHost, HostedParamDialog, Param, ParamKind, ParamResult, SlideApp, Value, form};
+    use crate::online_video::{Request, Stage, get, is_link, parse_time};
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+
+    const SETTLE: Duration = Duration::from_millis(600);
+    /// The link typed last and when, so a check starts once typing pauses.
+    static TYPED: Mutex<Option<(String, Instant)>> = Mutex::new(None);
+
+    pub(crate) fn open(_app: &SlideApp, ctx: &Context, _params: &Value) -> HostedParamDialog {
+        if let Ok(mut t) = TYPED.lock() {
+            *t = None;
+        }
+        let about = Param::custom("about", tl!("Video"), |ui, fields, _| {
+            let text = fields.text("aboutText").unwrap_or_default().to_owned();
+            use craft::ui::contract::Show as _;
+            use craft::ui::display::{Shade, Text};
+            use craft::ui::runtime::env::Word;
+            use craft::ui::style::TypeRole;
+            let shown = ui.vertical(|ui| {
+                let mut lines = text.lines();
+                match lines.next() {
+                    Some(first) if !first.is_empty() => {
+                        Text::new(first.to_owned()).role(TypeRole::BodyStrong).show(ui);
+                    }
+                    _ => {
+                        Text::new(Word::plain(tl!("Paste a link to a YouTube video (or another site yt-dlp reads)."))).shade(Shade::Muted).show(ui);
+                    }
+                }
+                for line in lines {
+                    Text::new(line.to_owned()).show(ui);
+                }
+            });
+            shown.response
+        })
+        .full_width();
+        let quality = ParamKind::choice(
+            vec![
+                ("480".into(), crate::i18n::t("480p (smaller file)").into()),
+                ("720".into(), crate::i18n::t("720p").into()),
+                ("1080".into(), crate::i18n::t("1080p").into()),
+                ("0".into(), crate::i18n::t("Best available").into()),
+            ],
+            Some("720".into()),
+        );
+        form(
+            ctx,
+            "onlineVideo",
+            "Online Video",
+            DialogFields::new(),
+            vec![
+                Param::new("url", tl!("Link"), ParamKind::text("")).hint(tl!("https://www.youtube.com/watch?v=…")).full_width(),
+                about,
+                Param::new("from", tl!("From"), ParamKind::text("")).hint(tl!("start (m:ss)")),
+                Param::new("to", tl!("To"), ParamKind::text("")).hint(tl!("end (m:ss)")),
+                Param::new("height", tl!("Quality"), quality),
+                Param::read_only_text(
+                    "note",
+                    "",
+                    tl!("Downloaded with yt-dlp on this computer and embedded in the presentation, so it plays offline. Leave From and To empty for the whole video."),
+                )
+                .full_width(),
+            ],
+            "Insert",
+        )
+    }
+
+    pub(crate) fn each_pass(app: &mut SlideApp, ctx: &Context, dialog: &mut HostedParamDialog) {
+        let url = dialog.fields().text("url").unwrap_or_default().trim().to_owned();
+        // A check of the link once typing pauses, if it is not the one checked already.
+        let checked_for = match get(&app.online_video.check) {
+            Stage::Checking(u) | Stage::Checked(u, _) => Some(u),
+            _ => None,
+        };
+        if is_link(&url) && checked_for.as_deref() != Some(url.as_str()) {
+            let settled = match TYPED.lock() {
+                Ok(mut t) => match t.as_ref() {
+                    Some((u, since)) if *u == url => since.elapsed() >= SETTLE,
+                    _ => {
+                        *t = Some((url.clone(), Instant::now()));
+                        false
+                    }
+                },
+                Err(_) => false,
+            };
+            if settled {
+                app.online_video.check(&url);
+            } else {
+                ctx.request_repaint_after(SETTLE);
+            }
+        }
+        let about = if url.is_empty() {
+            String::new()
+        } else if !is_link(&url) {
+            crate::i18n::t("This is not a web link yet.").to_owned()
+        } else {
+            match get(&app.online_video.check) {
+                Stage::Checking(u) if u == url => crate::i18n::t("Checking the link…").to_owned(),
+                Stage::Checked(u, Ok(info)) if u == url => format!("{}\n{}", info.summary(), info.licence_note()),
+                Stage::Checked(u, Err(e)) if u == url => format!("{}\n{e}", crate::i18n::t("This link can't be read.")),
+                _ => String::new(),
+            }
+        };
+        if dialog.fields().text("aboutText") != Some(about.as_str()) {
+            dialog.set_field("aboutText", about.into());
+        }
+    }
+
+    /// The request the form describes, or why it isn't one.
+    fn request(fields: &DialogFields) -> Result<Request, String> {
+        let url = fields.text("url").unwrap_or_default().trim().to_owned();
+        if !is_link(&url) {
+            return Err(crate::i18n::t("Paste a web link (https://…) to the video.").to_owned());
+        }
+        Ok(Request {
+            url,
+            from: parse_time(fields.text("from").unwrap_or_default())?,
+            to: parse_time(fields.text("to").unwrap_or_default())?,
+            height: fields.text("height").and_then(|h| h.parse().ok()).unwrap_or(720),
+        })
+    }
+
+    pub(crate) fn finish(app: &mut SlideApp, result: &ParamResult, _: &mut DialogHost) -> Result<(), String> {
+        let req = request(&result.fields)?;
+        app.online_video.download(req)?;
+        app.set_status(crate::i18n::t("Downloading the video… it is inserted when it is ready.").to_owned());
+        Ok(())
+    }
+}

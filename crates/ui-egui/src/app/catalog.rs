@@ -73,6 +73,16 @@ pub static UI_COMMANDS: &[UiCommand] = &[
     UiCommand { id: "app.insertAudioDialog", label: "Audio from File…", params: "{}" },
     UiCommand { id: "app.reuseSlidesDialog", label: "Reuse Slides…", params: "{keepFormatting?: bool, path?: string}" },
     UiCommand { id: "app.insertVideoDialog", label: "Video from File…", params: "{}" },
+    UiCommand {
+        id: "app.insertOnlineVideo",
+        label: "Online Video…",
+        params: "{url?: string (without: the dialog), from?, to?: seconds or m:ss (the part to keep), height?: 480|720|1080|0 (best; default 720)} → {started} : downloads the video with the user's yt-dlp in the background and embeds it, crediting the source in its alternative text; app.onlineVideoStatus follows it",
+    },
+    UiCommand {
+        id: "app.onlineVideoStatus",
+        label: "Online Video Status",
+        params: "{} → {check, download: {state: idle|checking|checked|downloading|inserting|done|failed, …}}",
+    },
     UiCommand { id: "app.saveAsDialog", label: "Save As…", params: "{}" },
     UiCommand { id: "app.exportDialog", label: "Export…", params: "{}" },
     UiCommand { id: "app.browseThemeDialog", label: "Browse for Themes…", params: "{}" },

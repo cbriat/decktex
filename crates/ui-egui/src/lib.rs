@@ -36,6 +36,7 @@ pub mod icons;
 pub mod media;
 mod menu_bar;
 pub mod menus;
+mod online_video;
 pub mod opening;
 pub mod os_window;
 pub mod panels;
@@ -148,6 +149,8 @@ pub struct SlideApp {
     pub(crate) host: craft::host::Host,
     /// The menu bar at the top of the screen (macOS).
     menu_bar: Option<craft::menu::NativeMenu>,
+    /// Online video checks and downloads (yt-dlp).
+    online_video: online_video::Jobs,
     control: Option<craft::automation::control::ControlChannel>,
     /// The folders the control channel's requests may read and write: the agent folders while the
     /// channel is the agents link's ([`agents`]), `None` (anywhere) for `--control`.

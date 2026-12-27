@@ -143,6 +143,7 @@ impl SlideApp {
         let opening_jobs = crate::opening::OpeningJobs::new(host.jobs_shared().clone(), wake);
         let mut app = Self {
             menu_bar: crate::menu_bar::install(ctx),
+            online_video: crate::online_video::Jobs { ctx: Some(ctx.clone()), ..Default::default() },
             host,
             control,
             control_roots: None,
@@ -453,6 +454,7 @@ impl SlideApp {
         if let Some(menu) = self.menu_bar.as_mut() {
             crate::menu_bar::pump(menu, ctx);
         }
+        crate::online_video::pump(self);
         if WindowHost::of(ctx).injected_idle() {
             self.drain_intake(ctx);
             self.poll_opening();

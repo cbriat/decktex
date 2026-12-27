@@ -153,6 +153,13 @@ pub(crate) const FORMS: &[(&str, FormSpec)] = &[
     ("renameShape", FormSpec::new(insert_forms::rename_shape::open, insert_forms::rename_shape::finish, false)),
     ("renameLayout", FormSpec::new(insert_forms::rename_layout::open, insert_forms::rename_layout::finish, false)),
     (
+        "onlineVideo",
+        FormSpec {
+            each_pass: Some(insert_forms::online_video::each_pass),
+            ..FormSpec::new(insert_forms::online_video::open, insert_forms::online_video::finish, true)
+        },
+    ),
+    (
         "equation",
         FormSpec {
             each_pass: Some(insert_forms::equation::each_pass),
