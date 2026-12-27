@@ -1,4 +1,4 @@
-# DeckTeX releases: pushing a tag vX.Y.Z builds Linux (AppImage, tar.gz), Windows (portable zip) and
+# DeckTeX releases: pushing a tag decktex-vX.Y.Z builds Linux (AppImage, tar.gz), Windows (portable zip) and
 # macOS (DMG, CLI zip) unsigned, and drafts a GitHub release with them and the notes in
 # packaging/decktex/RELEASE-X.Y.Z.md. Run by hand (workflow_dispatch), it builds and keeps the files
 # as workflow artifacts without drafting a release.
@@ -9,7 +9,8 @@ name: DeckTeX release
 
 on:
   push:
-    tags: ["v*"]
+    # DeckTeX's own prefix: DeckCraft's history already holds v0.1.0 … v0.21.0.
+    tags: ["decktex-v*"]
   workflow_dispatch:
 
 permissions:
@@ -40,7 +41,7 @@ jobs:
         run: |
           version="$(sed -n 's/^pub const VERSION: &str = "\(.*\)";$/\1/p' crates/engine/src/product.rs)"
           [ -n "$version" ] || { echo "::error::no VERSION in crates/engine/src/product.rs"; exit 1; }
-          if [ "${GITHUB_REF_TYPE}" = tag ] && [ "${GITHUB_REF_NAME}" != "v${version}" ]; then
+          if [ "${GITHUB_REF_TYPE}" = tag ] && [ "${GITHUB_REF_NAME}" != "decktex-v${version}" ]; then
             echo "::error::tag ${GITHUB_REF_NAME} does not match DeckTeX ${version} (crates/engine/src/product.rs)"
             exit 1
           fi
