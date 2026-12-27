@@ -14,8 +14,10 @@ pub mod ideas;
 pub mod insert;
 pub mod inspect;
 pub mod latex;
+
 pub mod media;
 pub mod merge;
+pub mod overlay;
 pub mod picture_style;
 pub mod points;
 pub mod recolor;
@@ -170,6 +172,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(insert::specs());
         v.extend(latex::specs());
         v.extend(latex::equation_specs());
+        v.extend(overlay::specs());
         v.extend(smartart::specs());
         v.extend(shape::specs());
         v.extend(background::specs());

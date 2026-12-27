@@ -18,6 +18,8 @@ pub struct PlacedText {
     /// draws it, so font sizes and insets stay in points.
     pub transform: Affine,
     pub body: TextBody,
+    /// The slide's shape it belongs to (the top group for text inside a group).
+    pub shape: ShapeId,
 }
 
 /// A clickable area: a shape action or a text hyperlink.
@@ -190,7 +192,7 @@ fn place_text(out: &mut Placed, rctx: &Ctx, fields: &SlideFields, owner: ShapeId
         let r = Rect::new(x0, line.top, x1, line.bottom);
         out.links.push(PlacedLink { rect: m.transform_rect_bbox(r), link, shape: owner, text: true });
     }
-    out.texts.push(PlacedText { layout, transform: m, body: placed });
+    out.texts.push(PlacedText { layout, transform: m, body: placed, shape: owner });
 }
 
 /// The size and transform a shape's text is set in. `rel` is the shape's transform relative to

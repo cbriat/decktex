@@ -170,6 +170,16 @@ pub(crate) fn bar() -> MenuBar {
                 item("show.fromCurrent", "Play from Current Slide"),
                 item("show.presenter", "Presenter View"),
                 sep(),
+                Node::submenu(
+                    t("Overlays"),
+                    vec![
+                        item("overlay.pause", "Pause Before"),
+                        item("overlay.stepByStep", "One Item a Step"),
+                        sep(),
+                        item("overlay.clear", "Clear Overlays"),
+                    ],
+                ),
+                sep(),
                 item("show.setup", "Set Up Slide Show…"),
             ],
         ),

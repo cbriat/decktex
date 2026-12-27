@@ -187,6 +187,7 @@ pub(crate) fn animations(app: &mut SlideApp, row: &mut RibbonRow<'_>) {
             );
         });
     });
+    row.group(RibbonGroup::new("overlays", tl!("Overlays"), Icon::Pause.id().into()), |ui| overlays(app, ui));
     row.group(RibbonGroup::new("timing", tl!("Timing"), Icon::Duration.id().into()), |ui| {
         let starts = [
             Entry::new("onClick".to_string(), tl!("On Click")),
@@ -360,4 +361,73 @@ fn option_label(o: &str) -> String {
             s
         }
     }
+}
+
+/// The overlay marks of what the overlay commands change: the paragraph at the caret while text is
+/// edited, else the first selected shape; and whether that shape's items show one a step.
+fn overlay_marks(app: &SlideApp) -> Option<(deckcraft_model::overlay::Overlay, bool)> {
+    let d = app.session.active()?;
+    let slide = d.current_slide()?;
+    match &d.selection.text {
+        Some(t) if t.notes || t.cell.is_some() => None,
+        Some(t) => {
+            let shape = deckcraft_model::find_shape(&slide.shapes, t.shape)?;
+            let para = shape.text.as_ref().and_then(|b| b.paragraphs.get(t.ordered().0.0));
+            let mark = para.and_then(|p| p.overlay.clone()).unwrap_or_default();
+            Some((mark, shape.overlay.as_ref().is_some_and(|o| !o.items.is_empty())))
+        }
+        None => {
+            let shape = d.selected_shapes().into_iter().next()?;
+            let mark = shape.overlay.clone().unwrap_or_default();
+            let items = !mark.items.is_empty();
+            Some((mark, items))
+        }
+    }
+}
+
+/// Beamer's overlays: a pause, a list shown one item a step, the steps of the selection, and clearing.
+fn overlays(app: &mut SlideApp, ui: &mut Ui) {
+    use craft::ui::text::TextField;
+    let marks = overlay_marks(app);
+    let enabled = marks.is_some();
+    let (mark, items) = marks.unwrap_or_default();
+    let pause = ToggleButton::new(tl!("Pause"), Bind::given(mark.pause))
+        .icon(Icon::Pause.id())
+        .arrangement(Arrangement::Stacked)
+        .enabled(enabled)
+        .tooltip(tl!("A pause before the selected paragraphs or shapes (\\pause): they, and what follows on the slide, show one click later"))
+        .show(ui);
+    if pause.clicks > 0 {
+        let _ = app.run("overlay.pause", json!({"on": !mark.pause}));
+    }
+    let step = ToggleButton::new(tl!("One Item a Step"), Bind::given(items))
+        .icon(Icon::Bullets.id())
+        .arrangement(Arrangement::Stacked)
+        .enabled(enabled)
+        .tooltip(tl!("Show the list one item a click, as [<+->] does in beamer"))
+        .show(ui);
+    if step.clicks > 0 {
+        let _ = app.run("overlay.stepByStep", json!({"on": !items}));
+    }
+    Stack::new().show(ui, |ui, _| {
+        let mut field = Field::new(tl!("Steps")).id_salt("overlaySteps").show(ui, |ui, _| {
+            TextField::new(tl!("Steps"), Bind::given(mark.spec.clone()))
+                .placeholder(tl!("e.g. 2- or 1-3"))
+                .width_chars(8)
+                .mono()
+                .enabled(enabled)
+                .show(ui)
+                .events
+                .committed()
+                .cloned()
+        });
+        if let Some(spec) = field.settle(|_, value| value.take()).flatten()
+            && let Err(error) = app.run("overlay.set", json!({"spec": spec}))
+        {
+            app.set_status(error);
+        }
+        if Button::new(tl!("Clear Overlays")).icon(Icon::Eraser.id()).enabled(enabled).show(ui).clicked() {
+            let _ = app.run("overlay.clear", json!({}));
+        }
+    });
 }

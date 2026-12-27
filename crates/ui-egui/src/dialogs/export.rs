@@ -80,6 +80,10 @@ fn rows(n: i64) -> Vec<Param> {
         )
         .visible_when("fmt", "pdf"),
         Param::new("hidden", tl!("Include hidden slides"), ParamKind::bool(false)).visible_when("fmt", "pdf"),
+        Param::new("steps", tl!("A page per click step (overlays and animations)"), ParamKind::bool(false))
+            .visible_when("fmt", "pdf")
+            .visible_when("layout", "slides")
+            .tooltip(tl!("Each slide as the slide show shows it after each click, as beamer prints its overlays")),
         Param::new("smallerPdf", smaller_pdf_label(), ParamKind::bool(false)).visible_when("fmt", "pdf"),
         Param::new("pngTransparent", tl!("Transparent background"), ParamKind::bool(false))
             .visible_when_in("fmt", ["png", "pngAll"])
@@ -119,7 +123,12 @@ pub(crate) fn finish(app: &mut SlideApp, result: &ParamResult, _host: &mut Dialo
                 _ => ("slides", 0),
             };
             pdf_resolution(
-                json!({"layout": layout, "perPage": per_page, "includeHidden": fields.bool("hidden").unwrap_or(false)}),
+                json!({
+                    "layout": layout,
+                    "perPage": per_page,
+                    "includeHidden": fields.bool("hidden").unwrap_or(false),
+                    "steps": layout == "slides" && fields.bool("steps").unwrap_or(false),
+                }),
                 fields.bool("smallerPdf").unwrap_or(false),
             )
         }

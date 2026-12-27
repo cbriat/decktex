@@ -99,6 +99,8 @@ pub fn insert(body: &mut TextBody, pos: Pos, text: &str, props: Option<RunProps>
                 runs: tail,
                 def_props: cur.def_props.clone(),
                 end_props: cur.end_props.clone(),
+                // The new paragraph keeps the steps it shows on, not the pause before the first.
+                overlay: cur.overlay.as_ref().map(|o| crate::overlay::Overlay { pause: false, ..o.clone() }).filter(|o| !o.is_empty()),
             };
             cur.end_props = props.clone();
             done.push(std::mem::replace(&mut cur, newp));

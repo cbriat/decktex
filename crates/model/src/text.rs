@@ -658,6 +658,9 @@ pub struct Paragraph {
     /// Properties of the paragraph end mark (used for an empty paragraph's caret).
     #[serde(skip_serializing_if = "is_default_props")]
     pub end_props: RunProps,
+    /// Beamer overlay marks: a pause before it, the steps it shows on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub overlay: Option<crate::overlay::Overlay>,
 }
 
 fn is_default_para(p: &ParaProps) -> bool {

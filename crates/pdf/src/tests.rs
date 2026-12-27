@@ -785,3 +785,17 @@ fn huge_paper_and_long_notes_export_in_bounded_work() {
     let bytes = export(&p, &opts(PageLayout::Notes)).expect("export");
     assert!(bytes.starts_with(b"%PDF-"));
 }
+
+/// With steps, a slide whose second shape waits for a click takes two pages; without, one.
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn a_page_per_overlay_step() {
+    let mut p = deck(2);
+    let s = Arc::make_mut(&mut p.slides[0]);
+    let later = s.shapes.get_mut(1).expect("a body placeholder");
+    later.text = Some(TextBody::from_text("Shown after a click"));
+    later.overlay = Some(deckcraft_model::overlay::Overlay { pause: true, ..Default::default() });
+    let pages = |steps| hayro_syntax::Pdf::new(export(&p, &PdfOptions { steps, ..opts(PageLayout::Slides) }).unwrap()).unwrap().pages().len();
+    assert_eq!(pages(false), 2);
+    assert_eq!(pages(true), 3, "the first slide twice, the second once");
+}

@@ -79,6 +79,9 @@ pub struct PdfOptions {
     pub title: Option<String>,
     /// Handout/notes page size in points (default US Letter portrait; see [`paper_size`]).
     pub paper: (f64, f64),
+    /// Slides layout: a page for each click step of a slide, as a slide show shows it after that
+    /// many clicks (beamer's page per overlay), in place of one page with everything shown.
+    pub steps: bool,
 }
 
 impl Default for PdfOptions {
@@ -92,6 +95,7 @@ impl Default for PdfOptions {
             frame_slides: true,
             title: None,
             paper: (612.0, 792.0),
+            steps: false,
         }
     }
 }
@@ -147,8 +151,10 @@ fn plan_pages(pres: &Presentation, opts: &PdfOptions, slides: &[usize], sw: f64,
 
 fn build_outline(pres: &Presentation, pages: &[Vec<(usize, Rect)>]) -> Outline {
     let mut outline = Outline::new();
+    let mut seen = std::collections::HashSet::new();
     for (p, v) in pages.iter().enumerate() {
-        for (i, _) in v {
+        // One bookmark a slide, at its first page.
+        for (i, _) in v.iter().filter(|(i, _)| seen.insert(*i)) {
             let t = pres.slides[*i].title();
             let t = t.lines().next().unwrap_or("").trim().to_string();
             let label = if t.is_empty() { format!("Slide {}", i + 1) } else { format!("{}. {t}", i + 1) };
@@ -180,12 +186,30 @@ fn export_inner(pres: &Presentation, opts: &PdfOptions) -> Result<Vec<u8>> {
     let (sw, sh) = (pres.slide_size.width.max(1.0), pres.slide_size.height.max(1.0));
     let mut ex = Exporter { pres, opts, fonts: HashMap::new(), backdrops: Backdrops::default() };
     // Page plan: per page, the slides on it with their boxes (page points).
-    let pages = plan_pages(pres, opts, &slides, sw, sh);
-    // Bookmarks and slide → page lookup for internal links.
-    let page_of: HashMap<usize, usize> = pages.iter().enumerate().flat_map(|(p, v)| v.iter().map(move |(i, _)| (*i, p))).collect();
+    let planned = plan_pages(pres, opts, &slides, sw, sh);
+    // With steps, each slide's page repeats once per click step; otherwise everything shows.
+    let (pages, steps): (Vec<Vec<(usize, Rect)>>, Vec<Option<usize>>) = if opts.steps && opts.layout == PageLayout::Slides {
+        planned
+            .into_iter()
+            .flat_map(|v| {
+                let n = v.first().map_or(0, |(i, _)| deckcraft_render::show_steps(pres, *i));
+                (0..=n).map(move |k| (v.clone(), Some(k)))
+            })
+            .unzip()
+    } else {
+        let n = planned.len();
+        (planned, vec![None; n])
+    };
+    // Bookmarks and slide → page lookup for internal links: a slide's first page.
+    let mut page_of: HashMap<usize, usize> = HashMap::new();
+    for (p, v) in pages.iter().enumerate() {
+        for (i, _) in v {
+            page_of.entry(*i).or_insert(p);
+        }
+    }
     pdf.set_outline(build_outline(pres, &pages));
 
-    for v in &pages {
+    for (v, step) in pages.iter().zip(steps) {
         let (pw, ph) = match opts.layout {
             PageLayout::Slides => (sw, sh),
             _ => opts.paper,
@@ -196,7 +220,7 @@ fn export_inner(pres: &Presentation, opts: &PdfOptions) -> Result<Vec<u8>> {
         {
             let mut s = page.surface();
             for (i, b) in v {
-                ex.slide(&mut s, *i, *b)?;
+                ex.slide(&mut s, *i, *b, step)?;
                 annots.extend(ex.links(*i, *b, &page_of));
             }
             match opts.layout {
@@ -514,15 +538,17 @@ impl Exporter<'_> {
         Ok(font)
     }
 
-    /// Slide `i` drawn into `b` (page points).
-    fn slide(&mut self, s: &mut Surface, i: usize, b: Rect) -> Result<()> {
+    /// Slide `i` drawn into `b` (page points); with `step`, as the show shows it after that many clicks.
+    fn slide(&mut self, s: &mut Surface, i: usize, b: Rect, step: Option<usize>) -> Result<()> {
         let pres = self.pres;
         let (sw, sh) = (pres.slide_size.width.max(1.0), pres.slide_size.height.max(1.0));
         let k = b.width() / sw;
         // Raster at the requested dpi relative to the box size on paper.
         let scale = raster_scale(b.width(), (sw, sh), self.opts.dpi);
         // One clock reading for the raster and the text layer, so a date field cannot differ between them.
-        let ropts = RenderOpts { scale, threads: 4, now: deckcraft_text::datetime::DateTime::now_local(), ..Default::default() };
+        let states = step.map(|k| deckcraft_render::step_states(pres, i, k));
+        let state = states.as_ref().map(|f| f as &dyn Fn(deckcraft_model::ShapeId) -> deckcraft_render::ShapeState);
+        let ropts = RenderOpts { scale, threads: 4, now: deckcraft_text::datetime::DateTime::now_local(), state, ..Default::default() };
         // Two rasters per slide: the backdrop (background, master and layout graphics) is the same
         // on every slide that shares its layout, so the writer stores it once, and the slide's own
         // shapes draw over it (#845).
@@ -563,7 +589,16 @@ impl Exporter<'_> {
         }
         if self.opts.text_layer {
             let view = Affine::translate((b.x0, b.y0)) * Affine::scale(k);
-            for pt in deckcraft_render::place_slide_with(pres, i, &ropts).texts {
+            for mut pt in deckcraft_render::place_slide_with(pres, i, &ropts).texts {
+                // Covered text is not on the page: it is not in the search layer either.
+                if let Some(states) = &states {
+                    let shown = states(pt.shape);
+                    if !shown.visible {
+                        continue;
+                    }
+                    let hidden: Vec<usize> = shown.paras.iter().filter(|(_, p)| !p.visible).map(|(i, _)| *i).collect();
+                    pt.layout.runs.retain(|r| !hidden.contains(&r.para));
+                }
                 self.text_layer(s, &pt, view, false)?;
             }
             let _ = sh;

@@ -470,7 +470,7 @@ fn copy_cell_format(dst: &mut Cell, src: &Cell) {
         let mut def_props = p0.def_props.clone();
         def_props.link = None;
         def_props.hover = None;
-        deckcraft_model::text::Paragraph { level: p0.level, props: p0.props.clone(), runs: vec![], def_props, end_props }
+        deckcraft_model::text::Paragraph { level: p0.level, props: p0.props.clone(), runs: vec![], def_props, end_props, overlay: None }
     });
     let mut list_style = src.text.list_style.clone();
     for l in list_style.levels.iter_mut().flatten() {

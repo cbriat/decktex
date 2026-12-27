@@ -176,3 +176,22 @@ impl Fields for SlideFields {
         None
     }
 }
+
+/// How many clicks slide `i` of `pres` plays in a slide show: its overlay steps and animations.
+pub fn show_steps(pres: &deckcraft_model::Presentation, i: usize) -> usize {
+    pres.slides.get(i).map_or(0, |s| deckcraft_anim::Timeline::for_show(s, pres.slide_size.width, pres.slide_size.height).steps())
+}
+
+/// The state of each shape of slide `i` once `step` of its clicks have played, as the slide show
+/// shows it then (for a page per step).
+pub fn step_states(pres: &deckcraft_model::Presentation, i: usize, step: usize) -> impl Fn(ShapeId) -> ShapeState + use<> {
+    let timeline =
+        pres.slides.get(i).map(|s| deckcraft_anim::Timeline::for_show(s, pres.slide_size.width, pres.slide_size.height)).unwrap_or_default();
+    move |id| {
+        let shape = timeline.state(id, None, step, 0.0);
+        ShapeState {
+            paras: timeline.paragraph_targets(id).into_iter().map(|p| (p, ParaState::from(timeline.state(id, Some(p), step, 0.0)))).collect(),
+            ..ShapeState::from(shape)
+        }
+    }
+}

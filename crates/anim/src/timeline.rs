@@ -187,6 +187,19 @@ impl Timeline {
         Timeline::with(slide, slide_w, slide_h, None, &|_| None)
     }
 
+    /// What a slide show plays: the slide's overlay steps (`\pause`, `<2->`…), then its own
+    /// animations. An effect's `anim` indexes [`deckcraft_model::overlay::show_animations`].
+    pub fn for_show(slide: &Slide, slide_w: f64, slide_h: f64) -> Timeline {
+        match deckcraft_model::overlay::show_animations(slide) {
+            std::borrow::Cow::Borrowed(_) => Timeline::new(slide, slide_w, slide_h),
+            std::borrow::Cow::Owned(all) => {
+                let mut played = slide.clone();
+                played.animations = all;
+                Timeline::new(&played, slide_w, slide_h)
+            }
+        }
+    }
+
     /// Build with a colour scheme for theme colours and a lookup for shape boxes (placeholders
     /// inherit their box from the layout; the lookup wins over `shape.xfrm`).
     pub fn with(slide: &Slide, slide_w: f64, slide_h: f64, scheme: Option<&ColorScheme>, xfrm_of: &dyn Fn(ShapeId) -> Option<Xfrm>) -> Timeline {

@@ -844,6 +844,7 @@ fn paragraph_from(p: cd_text::Paragraph) -> dm_text::Paragraph {
         runs: p.runs.into_iter().map(run_from).collect(),
         def_props: run_props_from(p.def_props),
         end_props: run_props_from(p.end_props),
+        overlay: None,
     }
 }
 
@@ -1940,6 +1941,7 @@ fn shape_from(s: craft_pptx::Shape) -> deckcraft_model::Shape {
         tags: s.tags,
         raw_ext: s.raw_ext,
         diagram: s.diagram.map(diagram_from),
+        overlay: None,
     }
 }
 
@@ -1995,7 +1997,8 @@ fn slide_to(s: &deckcraft_model::Slide) -> craft_pptx::Slide {
         hidden: s.hidden,
         show_master_shapes: s.show_master_shapes,
         transition: s.transition.as_ref().map(transition_to),
-        animations: s.animations.iter().map(animation_to).collect(),
+        // Overlay steps go out as the click effects that play them.
+        animations: deckcraft_model::overlay::show_animations(s).iter().map(animation_to).collect(),
         notes: text_body_to(&s.notes),
         has_notes_slide: s.has_notes_slide,
         comments: s.comments.iter().map(comment_to).collect(),

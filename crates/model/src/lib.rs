@@ -12,6 +12,7 @@ pub mod bidi;
 pub mod chart;
 pub mod defaults;
 pub mod edit;
+pub mod overlay;
 pub use craft_drawingml::numfmt;
 pub mod resolve;
 pub mod style;
@@ -371,6 +372,9 @@ pub struct Shape {
     /// On a SmartArt group: the diagram's text outline, from which its shapes are regenerated.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub diagram: Option<Diagram>,
+    /// Beamer overlay marks: a pause before it, the steps it shows on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub overlay: Option<overlay::Overlay>,
 }
 
 /// A SmartArt diagram's data: its layout and its outline of nodes (the Text Pane).
@@ -446,6 +450,7 @@ impl Default for Shape {
             tags: vec![],
             raw_ext: None,
             diagram: None,
+            overlay: None,
         }
     }
 }
