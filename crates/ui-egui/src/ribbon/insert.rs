@@ -70,6 +70,22 @@ fn blocks_button(app: &mut SlideApp, ui: &mut Ui) {
     }
 }
 
+/// The outline of the deck's sections: one slide here, or one opening each section.
+fn outline_button(app: &mut SlideApp, ui: &mut Ui) {
+    let entries = [Entry::new(false, tl!("Outline Here")), Entry::new(true, tl!("Outline at Each Section"))];
+    let picked = SplitButton::command(CommandRef::with_params("outline.insert", json!({})), SplitMenu::Entries(&entries))
+        .label(tl!("Outline"))
+        .icon(Icon::Numbering.id())
+        .arrangement(Arrangement::Stacked)
+        .arrow_label(tl!("Outline options"))
+        .show(ui);
+    if let Some(each) = picked.chosen
+        && let Err(e) = app.run("outline.insert", json!({"eachSection": each}))
+    {
+        app.set_status(e);
+    }
+}
+
 /// Opens the groups for inserting slide content.
 pub(crate) fn insert(app: &mut SlideApp, row: &mut RibbonRow<'_>) {
     row.group(RibbonGroup::new("slides", tl!("Slides"), Icon::NewSlide.id().into()), |ui| {
@@ -78,6 +94,7 @@ pub(crate) fn insert(app: &mut SlideApp, row: &mut RibbonRow<'_>) {
             .arrangement(Arrangement::Stacked)
             .arrow_label(crate::i18n::fmt(tl!("{name} options"), &[("name", crate::i18n::t_flat("New Slide").as_str())]))
             .show(ui);
+        outline_button(app, ui);
     });
     row.group(RibbonGroup::new("tables", tl!("Tables"), Icon::Table.id().into()), |ui| {
         let button = Button::new(tl!("Table"))

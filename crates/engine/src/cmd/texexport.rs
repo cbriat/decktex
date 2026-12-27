@@ -84,6 +84,9 @@ struct Writer<'a> {
     block_title_size: Option<f64>,
     /// The footnotes met on the slide being written, in order (their texts as LaTeX).
     footnotes: RefCell<Vec<String>>,
+    /// On an outline slide, the section it opens (`Some(None)`: all sections): its list is
+    /// written as `\tableofcontents`.
+    toc: Option<Option<usize>>,
 }
 
 impl Writer<'_> {
@@ -263,6 +266,58 @@ fn references_frame(doc: &Presentation) -> String {
     out
 }
 
+/// An outline slide's list as beamer's table of contents, looking as the slide shows it: numbered
+/// sections at the list's size, the one the slide opens (`current`) bold in the theme's main
+/// colour and the others greyed. (`\tableofcontents` reads the `.toc` file: run LaTeX twice.)
+fn toc_tex(ctx: &Ctx, shape: &Shape, body: &TextBody, current: Option<usize>) -> String {
+    let first = body.paragraphs.first();
+    let size = first.map(|p| resolve::run(ctx, shape, p, &p.end_props)).and_then(|r| r.size).unwrap_or(24.0);
+    let gap = first.and_then(|p| match resolve::para(ctx, shape, p).space_before {
+        Some(deckcraft_model::text::Spacing::Pts(v)) => Some(v),
+        _ => None,
+    });
+    let rgb = |c: deckcraft_model::Rgba| format!("\\color[RGB]{{{},{},{}}}", c.r, c.g, c.b);
+    let text = ctx.color(&deckcraft_model::ColorRef::scheme(deckcraft_model::SchemeSlot::Tx1), None);
+    let main = ctx.color(&deckcraft_model::ColorRef::scheme(deckcraft_model::SchemeSlot::Accent1), None);
+    // Greyed: the text colour at 40% over white.
+    let grey = deckcraft_model::Rgba {
+        r: (255.0 - 0.4 * (255.0 - f64::from(text.r))).round() as u8,
+        g: (255.0 - 0.4 * (255.0 - f64::from(text.g))).round() as u8,
+        b: (255.0 - 0.4 * (255.0 - f64::from(text.b))).round() as u8,
+        a: 255,
+    };
+    // Each entry a box as tall as its line and the gap above it, stacked with no glue between
+    // (beamer stacks them as boxes after a `\\vspace*{-.5em}`, with a `\\vfill` between them, or a
+    // `\\vskip1.5em` when other sections' subsections are hidden: so none are).
+    let gap = gap.unwrap_or(12.0);
+    let entry = |colour: String, bold: bool| {
+        let name = if bold { "\\textbf{\\inserttocsectionnumber.~\\inserttocsection}" } else { "\\inserttocsectionnumber.~\\inserttocsection" };
+        format!(
+            "\\vbox to {}{{\\vskip{}\\hbox{{\\fontsize{{{}}}{{{}}}\\selectfont{colour}\\vrule height {} depth {} width 0pt{name}}}\\vss}}",
+            bp(gap + size * 1.2),
+            bp(gap),
+            round(size),
+            round(size * 1.2),
+            bp(size * 0.9),
+            bp(size * 0.3)
+        )
+    };
+    let mut out = String::from("\\baselineskip=0pt\\lineskip=0pt\\lineskiplimit=0pt\\vspace*{.5em}\\vspace*{-");
+    let _ = writeln!(out, "{}}}", bp(gap));
+    match current {
+        Some(_) => {
+            let _ = writeln!(out, "\\setbeamertemplate{{section in toc}}{{{}}}", entry(rgb(main), true));
+            let _ = writeln!(out, "\\setbeamertemplate{{section in toc shaded}}{{{}}}", entry(rgb(grey), false));
+            out.push_str("\\tableofcontents[sectionstyle=show/shaded,subsectionstyle=show]\n");
+        }
+        None => {
+            let _ = writeln!(out, "\\setbeamertemplate{{section in toc}}{{{}}}", entry(rgb(text), false));
+            out.push_str("\\tableofcontents\n");
+        }
+    }
+    out
+}
+
 /// LaTeX text typed by the user, with each `%`, `#` and `&` not already escaped escaped, so that
 /// it cannot comment out or break the line it goes in.
 fn latex_text(text: &str) -> String {
@@ -385,11 +440,13 @@ pub fn beamer(doc: &Presentation, stem: &str) -> TexExport {
         blocks: Vec::new(),
         block_title_size: None,
         footnotes: RefCell::new(Vec::new()),
+        toc: None,
     };
     // The frames first: they gather the typefaces and backdrops the preamble defines.
     let mut frames = String::new();
     let mut backdrops: Vec<(String, String)> = Vec::new();
     let mut references_written = false;
+    let mut section: Option<usize> = None;
     for (i, slide) in doc.slides.iter().enumerate() {
         if slide.hidden {
             let _ = writeln!(frames, "\n% Slide {} is hidden: left out.", i + 1);
@@ -405,9 +462,18 @@ pub fn beamer(doc: &Presentation, stem: &str) -> TexExport {
             }
             continue;
         }
+        // A section starts where its first slide shown is.
+        let here = doc.sections.iter().position(|sec| sec.slides.contains(&slide.id));
+        if here != section {
+            section = here;
+            if let Some(sec) = here.and_then(|n| doc.sections.get(n)).filter(|sec| super::outline::outlined(sec)) {
+                let _ = writeln!(frames, "\n\\section{{{}}}", escape(sec.name.trim()));
+            }
+        }
         let _ = writeln!(frames, "\n% Slide {}", i + 1);
         frames.push_str("\\begin{frame}[plain]\n");
         out.slide = i;
+        out.toc = super::outline::kind_of(slide);
         // The steps the slide show plays, written out (a `\pause` before a placed block would not
         // cover it): its overlays and its animations, as the show plays them.
         out.plan = steps_plan(doc, i);
@@ -876,6 +942,11 @@ fn list_of(bullet: &Option<Bullet>) -> Option<&'static str> {
 
 /// A text body: its paragraphs with their lists, sizes, alignment and overlays.
 fn text_tex(w: &Writer, ctx: &Ctx, shape: &Shape, body: &TextBody) -> String {
+    if let Some(current) = w.toc
+        && super::outline::is_list(shape)
+    {
+        return toc_tex(ctx, shape, body, current);
+    }
     let mut out = String::new();
     // The lists open around the current paragraph: (environment, level).
     let mut open: Vec<(&'static str, u8)> = Vec::new();
