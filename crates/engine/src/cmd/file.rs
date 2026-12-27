@@ -569,6 +569,7 @@ pub fn settle_latex(doc: &Presentation) {
                             deckcraft_model::text::RunKind::Equation { .. }
                                 | deckcraft_model::text::RunKind::Math { .. }
                                 | deckcraft_model::text::RunKind::Ref { .. }
+                                | deckcraft_model::text::RunKind::Cite { .. }
                         )
                     })
                 })

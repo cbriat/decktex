@@ -598,6 +598,14 @@ pub enum RunKind {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         paren: bool,
     },
+    /// A citation of bibliography entries by their keys, shown in the deck's citation style
+    /// ([`crate::bib`]): bracketed as natbib's `\citep`, or in the sentence (`textual`) as `\citet`;
+    /// one object in the line, like a reference.
+    Cite {
+        keys: Vec<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        textual: bool,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -634,7 +642,7 @@ impl Run {
             RunKind::Break => "\u{b}",
             // An equation is one object in the line, whatever its source.
             // An equation (LaTeX or imported Office math) and a reference are one object in the line.
-            RunKind::Equation { .. } | RunKind::Ref { .. } | RunKind::Math { .. } => "\u{FFFC}",
+            RunKind::Equation { .. } | RunKind::Ref { .. } | RunKind::Cite { .. } | RunKind::Math { .. } => "\u{FFFC}",
             _ => &self.text,
         }
     }

@@ -17,6 +17,7 @@ mod alt_text;
 mod bullets;
 mod chart_data;
 mod choice_forms;
+mod cite;
 mod closing;
 mod columns;
 mod custom_shows;
@@ -184,6 +185,7 @@ pub(crate) const FORMS: &[(&str, FormSpec)] = &[
     ("sizePosition", FormSpec::new(size_position::open, size_position::finish, true)),
     ("bullets", FormSpec::new(bullets::open, bullets::finish, true)),
     ("language", FormSpec::new(language::open, language::finish, true)),
+    ("cite", FormSpec::new(cite::open, cite::finish, true)),
     ("dateTime", FormSpec::new(date_time::open, date_time::finish, true)),
     ("replaceFonts", FormSpec::new(replace_fonts::open, replace_fonts::finish, true)),
     ("symbol", FormSpec { action: Some(symbol::action), ..FormSpec::new(symbol::open, symbol::finish, false) }),

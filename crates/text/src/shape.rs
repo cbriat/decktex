@@ -44,6 +44,8 @@ pub(crate) fn shape_para(
     let mut char_style: Vec<usize> = vec![];
     // The deck's equation numbers, worked out once if this paragraph needs them.
     let mut numbers: Option<deckcraft_tex::numbers::EqNumbers> = None;
+    // The deck's citation labels, worked out once if this paragraph cites.
+    let mut cites: Option<deckcraft_model::bib::CiteLabels> = None;
     for run in &para.runs {
         let rp = resolve::run(ctx, shape, para, &run.props);
         let mut st = make_style(ctx, &rp, scale, opts.prompt_color);
@@ -95,6 +97,24 @@ pub(crate) fn shape_para(
                     eq.tag = Some(Box::new(tag));
                 }
                 st.equation = Some(eq);
+                "\u{FFFC}".into()
+            }
+            // A citation: its label in the deck's style, typeset as text, one object in the line.
+            RunKind::Cite { keys, textual } => {
+                let sans = deckcraft_tex::is_sans_family(&resolve::font_family(ctx, &rp));
+                let labels = cites.get_or_insert_with(|| deckcraft_model::bib::deck_labels(ctx.pres));
+                let shown = deckcraft_model::bib::cite_text(labels, keys, *textual);
+                let escaped: String = shown
+                    .chars()
+                    .flat_map(|c| match c {
+                        '\\' => "\\textbackslash{}".chars().collect::<Vec<_>>(),
+                        '{' | '}' | '$' | '&' | '#' | '%' | '_' | '^' | '~' => vec!['\\', c],
+                        c => vec![c],
+                    })
+                    .collect();
+                let mut r = super::style::EqObject::new(ctx, &format!("\\text{{{escaped}}}"), false, rp.size.unwrap_or(18.0), scale, sans);
+                r.kind = crate::EquationKind::Ref;
+                st.equation = Some(r);
                 "\u{FFFC}".into()
             }
             RunKind::Ref { label, paren } => {

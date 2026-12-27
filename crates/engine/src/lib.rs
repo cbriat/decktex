@@ -580,6 +580,8 @@ pub struct Session {
     composition_settles: u64,
     active_generation: u64,
     text_edit_session: Option<TextEditSession>,
+    /// The entries of the `.bib` files read so far, by path (see `cmd::cite`).
+    pub(crate) bib_cache: std::collections::HashMap<String, Vec<deckcraft_model::bib::BibEntry>>,
 }
 
 impl Default for Session {
@@ -616,6 +618,7 @@ impl Session {
             composition_settles: 0,
             active_generation: 0,
             text_edit_session: None,
+            bib_cache: Default::default(),
         }
     }
     /// Hand over a presentation read on another thread ([`cmd::file::read_presentation_file`]);

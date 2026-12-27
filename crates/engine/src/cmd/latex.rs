@@ -700,6 +700,60 @@ pub(crate) fn ref_to_reference(s: &mut Session) -> Result<bool> {
     Ok(true)
 }
 
+/// When the `}` just typed at `ch` closes `\cite{keys}`, `\citep{keys}` or `\citet{keys}` (an
+/// optional `[note]` between is not taken) in paragraph `p`'s plain text: its range, the keys and
+/// whether it is `\citet` (in the sentence).
+pub(crate) fn cite_span(p: &deckcraft_model::text::Paragraph, ch: usize) -> Option<(usize, usize, Vec<String>, bool)> {
+    let chars: Vec<char> = p.text().chars().take(ch).collect();
+    if chars.len() != ch || chars.last() != Some(&'}') {
+        return None;
+    }
+    let open = chars.iter().rposition(|c| *c == '{')?;
+    let inner: String = chars[open + 1..ch - 1].iter().collect();
+    if inner.chars().any(|c| c == '\u{FFFC}' || c == '\u{b}' || c == '{') {
+        return None;
+    }
+    let keys: Vec<String> = inner.split(',').map(|k| k.trim().to_owned()).filter(|k| !k.is_empty()).collect();
+    if keys.is_empty() || keys.iter().any(|k| k.chars().any(char::is_whitespace)) {
+        return None;
+    }
+    let head: String = chars[..open].iter().collect();
+    let (start, textual) = if head.ends_with("\\citet") {
+        (open - "\\citet".len(), true)
+    } else if head.ends_with("\\citep") {
+        (open - "\\citep".len(), false)
+    } else if head.ends_with("\\cite") {
+        (open - "\\cite".len(), false)
+    } else {
+        return None;
+    };
+    Some((start, ch, keys, textual))
+}
+
+/// After a `}` is typed: turn the `\cite{…}`, `\citep{…}` or `\citet{…}` it closes into a
+/// citation, keeping a copy of its entries. `true` when it did.
+pub(crate) fn cite_to_citation(s: &mut Session) -> Result<bool> {
+    let Some(t) = s.doc()?.selection.text.clone() else { return Ok(false) };
+    if t.anchor != t.caret {
+        return Ok(false);
+    }
+    let found = {
+        let st = s.doc()?;
+        super::text::body_of(st, &t).and_then(|b| b.paragraphs.get(t.caret.0)).and_then(|p| cite_span(p, t.caret.1))
+    };
+    let Some((start, end, keys, textual)) = found else { return Ok(false) };
+    super::cite::keep_entries(s, &keys)?;
+    let para = t.caret.0;
+    super::text::edit_text(s, move |body, t| {
+        let at = ed::delete(body, (para, start), (para, end));
+        let props = ed::props_at(body, at);
+        let c = ed::insert_body(body, at, &super::cite::cite_run(keys, textual, props));
+        t.anchor = c;
+        t.caret = c;
+    })?;
+    Ok(true)
+}
+
 #[cfg(test)]
 mod ref_tests {
     use super::ref_span;

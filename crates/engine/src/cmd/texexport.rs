@@ -206,6 +206,57 @@ fn step_ranges(on: &[bool]) -> Vec<Range> {
     out
 }
 
+/// The reference list as a beamer frame: natbib's `thebibliography`, each entry with the label
+/// its citations show, so it typesets without running BibTeX (the entries are also written to
+/// `<stem>.bib`).
+fn references_frame(doc: &Presentation) -> String {
+    use deckcraft_model::bib;
+    let keys = bib::cited_keys(doc);
+    let (style, kept) = doc.latex.as_ref().map_or((bib::CiteStyle::default(), vec![]), |l| (l.cite_style, l.references.clone()));
+    let mut entries: Vec<bib::BibEntry> = kept.into_iter().filter(|e| keys.contains(&e.key)).collect();
+    bib::sort_for_list(&mut entries, style, &keys);
+    let labels = bib::labels(style, &entries, &keys);
+    // The title as the deck's titles are (size and colour of its title style), the entries at
+    // 12 pt from the top; no "I, II…" on the frames it breaks into, no icons before the entries.
+    let (size, colour) = doc
+        .masters
+        .first()
+        .map(|m| {
+            let level = m.title_style.level(0);
+            let ctx = Ctx::for_master(doc, m);
+            let colour = match level.and_then(|l| l.run.fill.as_ref()) {
+                Some(deckcraft_model::Fill::Solid { color }) => ctx.color(color, None),
+                _ => ctx.color(&deckcraft_model::ColorRef::scheme(deckcraft_model::SchemeSlot::Tx1), None),
+            };
+            (level.and_then(|l| l.run.size).unwrap_or(44.0), colour)
+        })
+        .unwrap_or((44.0, deckcraft_model::Rgba::BLACK));
+    let item = if style == bib::CiteStyle::Numeric { "[text]" } else { "{}" };
+    let mut out = format!(
+        "\\setbeamertemplate{{frametitle continuation}}{{}}\\setbeamertemplate{{bibliography item}}{item}\n\\begin{{frame}}[t,allowframebreaks]\n\\frametitle{{\\fontsize{{{}}}{{{}}}\\selectfont\\color[RGB]{{{},{},{}}}References}}\n\\fontsize{{12}}{{14.4}}\\selectfont\n\\begin{{thebibliography}}{{99}}\n",
+        round(size),
+        round(size * 1.2),
+        colour.r,
+        colour.g,
+        colour.b
+    );
+    for e in &entries {
+        let text: String =
+            bib::reference(e).into_iter().map(|(t, italic)| if italic { format!("\\emph{{{}}}", escape(&t)) } else { escape(&t) }).collect();
+        match (style, labels.by_key.get(&e.key)) {
+            // natbib's author-year label: "Aoki et~al.(2019)".
+            (bib::CiteStyle::AuthorYear, Some((authors, year, _))) => {
+                let _ = writeln!(out, "\\bibitem[{}({year})]{{{}}} {text}", escape(authors).replace(" et al.", " et~al."), e.key);
+            }
+            _ => {
+                let _ = writeln!(out, "\\bibitem{{{}}} {text}", e.key);
+            }
+        }
+    }
+    out.push_str("\\end{thebibliography}\n\\end{frame}\n");
+    out
+}
+
 /// `i` as letters for a macro name: A…Z, AA, AB…
 fn letters(i: usize) -> String {
     let mut i = i;
@@ -314,9 +365,20 @@ pub fn beamer(doc: &Presentation, stem: &str) -> TexExport {
     // The frames first: they gather the typefaces and backdrops the preamble defines.
     let mut frames = String::new();
     let mut backdrops: Vec<(String, String)> = Vec::new();
+    let mut references_written = false;
     for (i, slide) in doc.slides.iter().enumerate() {
         if slide.hidden {
             let _ = writeln!(frames, "\n% Slide {} is hidden: left out.", i + 1);
+            continue;
+        }
+        // The reference list: one frame that breaks over as many slides as it needs.
+        let (tag, value) = super::cite::REFERENCES_TAG;
+        if slide.tags.iter().any(|(k, v)| k == tag && v == value) {
+            if !references_written {
+                let _ = writeln!(frames, "\n% Slide {}: the reference list", i + 1);
+                frames.push_str(&references_frame(doc));
+                references_written = true;
+            }
             continue;
         }
         let _ = writeln!(frames, "\n% Slide {}", i + 1);
@@ -366,6 +428,14 @@ pub fn beamer(doc: &Presentation, stem: &str) -> TexExport {
     }
     if charts {
         tex.push_str("\\usepackage{pgfplots}\n\\pgfplotsset{compat=1.18}\n");
+    }
+    // Citations: natbib, bracketed as the slides show them (numbers when they are numbered).
+    if !deckcraft_model::bib::cited_keys(doc).is_empty() {
+        let numeric = doc.latex.as_ref().is_some_and(|l| l.cite_style == deckcraft_model::bib::CiteStyle::Numeric);
+        let _ = writeln!(tex, "\\usepackage[square{}]{{natbib}}", if numeric { ",numbers" } else { "" });
+        // The cited entries as BibTeX too, for a `\bibliography{…}` in place of the list written here.
+        let entries: Vec<String> = doc.latex.iter().flat_map(|l| l.references.iter().map(deckcraft_model::bib::BibEntry::to_bibtex)).collect();
+        out.files.push((format!("{stem}.bib"), entries.join("\n").into_bytes()));
     }
     tex.push_str("\\setlength{\\parindent}{0pt}\n");
     for (i, (body, label)) in backdrops.iter().enumerate() {
@@ -812,6 +882,9 @@ fn runs_tex(w: &Writer, ctx: &Ctx, shape: &Shape, p: &Paragraph, para_size: f64,
             }
             RunKind::Ref { label, paren } => {
                 let _ = write!(out, "\\{}{{{label}}}", if *paren { "eqref" } else { "ref" });
+            }
+            RunKind::Cite { keys, textual } => {
+                let _ = write!(out, "\\cite{}{{{}}}", if *textual { "t" } else { "p" }, keys.join(","));
             }
             RunKind::Math { omml } => match deckcraft_text::omml_to_latex(omml) {
                 Some((latex, true)) => {

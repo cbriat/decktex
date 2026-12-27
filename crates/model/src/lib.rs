@@ -8,6 +8,7 @@
 #![forbid(unsafe_code)]
 
 pub mod anim;
+pub mod bib;
 pub mod bidi;
 pub mod chart;
 pub mod defaults;
@@ -1043,6 +1044,15 @@ pub struct LatexDeck {
     /// What goes before `\begin{document}`: `\documentclass`, packages, fonts, macros. Empty means
     /// the default preamble of the typesetting crate.
     pub preamble: String,
+    /// The BibTeX files citations are looked up in (paths as the user gave them).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub bib_files: Vec<String>,
+    /// A copy of every cited entry, so the deck shows its citations without its `.bib` files.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub references: Vec<bib::BibEntry>,
+    /// How citations read: author and year (the default), or numbers.
+    #[serde(skip_serializing_if = "bib::CiteStyle::is_default")]
+    pub cite_style: bib::CiteStyle,
 }
 
 /// A drawing guide: a vertical line at `pos` points from the slide's left edge, or a horizontal
