@@ -1,0 +1,215 @@
+# DeckTeX releases: pushing a tag vX.Y.Z builds Linux (AppImage, tar.gz), Windows (portable zip) and
+# macOS (DMG, CLI zip) unsigned, and drafts a GitHub release with them and the notes in
+# packaging/decktex/RELEASE-X.Y.Z.md. Run by hand (workflow_dispatch), it builds and keeps the files
+# as workflow artifacts without drafting a release.
+#
+# DeckCraft's own release workflows (release.yml and the nightly ones) need the ArtCraft team's
+# secrets and do not apply to DeckTeX; disable them in this repository's Actions tab.
+name: DeckTeX release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: decktex-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  RUST_BACKTRACE: 1
+  # The craft-fonts commit DeckCraft's release.yml embeds (keep in step with it on merges).
+  CRAFT_FONTS_REF: 37827adc41fd165f9a9234ac40f94dbad353aa69
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: v
+        name: Read DeckTeX's version
+        run: |
+          version="$(sed -n 's/^pub const VERSION: &str = "\(.*\)";$/\1/p' crates/engine/src/product.rs)"
+          [ -n "$version" ] || { echo "::error::no VERSION in crates/engine/src/product.rs"; exit 1; }
+          if [ "${GITHUB_REF_TYPE}" = tag ] && [ "${GITHUB_REF_NAME}" != "v${version}" ]; then
+            echo "::error::tag ${GITHUB_REF_NAME} does not match DeckTeX ${version} (crates/engine/src/product.rs)"
+            exit 1
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+
+  linux:
+    needs: version
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: storytold/craft-common-actions/actions/checkout-craft-fonts@main
+        with:
+          ref: ${{ env.CRAFT_FONTS_REF }}
+      - uses: storytold/craft-common-actions/actions/checkout-craft-i18n@main
+      - uses: storytold/craft-common-actions/actions/install-linux-deps@main
+        with:
+          deb-arch: amd64
+      - id: rust
+        uses: storytold/craft-common-actions/actions/rust-channel@main
+      - uses: step-security/dtolnay-rust-toolchain@8dd607977d06adf4ed49b190381e74c17a9dd25f # v1.0.0
+        with:
+          toolchain: ${{ steps.rust.outputs.toolchain }}
+          targets: ${{ steps.rust.outputs.targets }}
+          components: ${{ steps.rust.outputs.components }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: decktex-linux
+      - name: Build and package (AppImage, tar.gz)
+        env:
+          CRAFT_FONTS_DIR: ${{ github.workspace }}/craft-fonts
+          CRAFT_FONTS_REQUIRED: "1"
+          DECKCRAFT_VERSION: ${{ needs.version.outputs.version }}
+        # deb and rpm are left out: they would install a package named deckcraft, DeckCraft's.
+        run: packaging/linux/package.sh --formats "appimage tar"
+      - name: Name the files after DeckTeX
+        run: |
+          cd dist/release
+          for f in deckcraft-*; do mv -- "$f" "decktex-${f#deckcraft-}"; done
+          chmod +x ./*.AppImage
+          APPIMAGE_EXTRACT_AND_RUN=1 ./*.AppImage --version
+          ls -l
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: decktex-linux
+          path: dist/release/decktex-*
+          if-no-files-found: error
+
+  windows:
+    needs: version
+    runs-on: windows-latest
+    timeout-minutes: 120
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: storytold/craft-common-actions/actions/checkout-craft-fonts@main
+        with:
+          ref: ${{ env.CRAFT_FONTS_REF }}
+      - uses: storytold/craft-common-actions/actions/checkout-craft-i18n@main
+      - id: rust
+        uses: storytold/craft-common-actions/actions/rust-channel@main
+      - uses: step-security/dtolnay-rust-toolchain@8dd607977d06adf4ed49b190381e74c17a9dd25f # v1.0.0
+        with:
+          toolchain: ${{ steps.rust.outputs.toolchain }}
+          targets: ${{ steps.rust.outputs.targets }}
+          components: ${{ steps.rust.outputs.components }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: decktex-windows
+      - name: Build
+        env:
+          CRAFT_FONTS_DIR: ${{ github.workspace }}/craft-fonts
+          CRAFT_FONTS_REQUIRED: "1"
+        run: cargo build --release --locked -p deckcraft -p deckcraft-cli
+      # A portable zip, no installer: DeckCraft's MSI would replace an installed DeckCraft.
+      - name: Package (portable zip)
+        shell: pwsh
+        run: |
+          $name = "decktex-$env:VERSION-windows-x64-portable"
+          $stage = Join-Path $env:RUNNER_TEMP $name
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item target/release/deckcraft.exe (Join-Path $stage 'decktex.exe')
+          Copy-Item target/release/deckcraft-cli.exe $stage
+          foreach ($f in 'README.md', 'LICENSE-MIT', 'LICENSE-APACHE', 'NOTICE', 'ATTRIBUTION.md') { Copy-Item $f $stage }
+          # The embedded fonts' licences, named as packaging/common.sh names them (OFL-<family>.txt).
+          Get-ChildItem -Path (Join-Path $env:GITHUB_WORKSPACE 'craft-fonts/fonts/*/OFL.txt') | ForEach-Object {
+            Copy-Item $_.FullName (Join-Path $stage "OFL-$($_.Directory.Name).txt")
+          }
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Compress-Archive -Path $stage -DestinationPath "dist/$name.zip"
+          & (Join-Path $stage 'decktex.exe') --version
+          Get-ChildItem dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: decktex-windows
+          path: dist/decktex-*
+          if-no-files-found: error
+
+  macos:
+    needs: version
+    runs-on: macos-14
+    timeout-minutes: 120
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: storytold/craft-common-actions/actions/checkout-craft-fonts@main
+        with:
+          ref: ${{ env.CRAFT_FONTS_REF }}
+      - uses: storytold/craft-common-actions/actions/checkout-craft-i18n@main
+      - id: rust
+        uses: storytold/craft-common-actions/actions/rust-channel@main
+      - uses: step-security/dtolnay-rust-toolchain@8dd607977d06adf4ed49b190381e74c17a9dd25f # v1.0.0
+        with:
+          toolchain: ${{ steps.rust.outputs.toolchain }}
+          targets: ${{ steps.rust.outputs.targets }}
+          components: ${{ steps.rust.outputs.components }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: decktex-macos
+      - name: Build and package (DMG, CLI zip; ad-hoc signed, not notarized)
+        env:
+          CRAFT_FONTS_DIR: ${{ github.workspace }}/craft-fonts
+          CRAFT_FONTS_REQUIRED: "1"
+          DECKCRAFT_VERSION: ${{ needs.version.outputs.version }}
+        run: packaging/macos/package.sh --arch aarch64
+      - name: Name the files after DeckTeX
+        run: |
+          cd dist/release
+          for f in deckcraft-*; do mv -- "$f" "decktex-${f#deckcraft-}"; done
+          ls -l
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: decktex-macos
+          path: dist/release/decktex-*
+          if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: [version, linux, windows, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: decktex-*
+          path: dist
+          merge-multiple: true
+      - name: Draft the release
+        run: |
+          cd dist
+          sha256sum decktex-* > SHA256SUMS.txt
+          notes="../packaging/decktex/RELEASE-${VERSION}.md"
+          [ -f "$notes" ] || notes=/dev/null
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft \
+            --title "DeckTeX ${VERSION}" --notes-file "$notes" decktex-* SHA256SUMS.txt
