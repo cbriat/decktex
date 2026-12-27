@@ -799,3 +799,50 @@ fn a_page_per_overlay_step() {
     assert_eq!(pages(false), 2);
     assert_eq!(pages(true), 3, "the first slide twice, the second once");
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[test]
+fn metafiles_become_vector_pdf_pages_of_their_shape() {
+    use craft_metafile::write::{Op, Pen, emf};
+    use craft_metafile::{Cap, Join};
+    use hayro_syntax::content::ops::TypedInstruction;
+    use kurbo::{BezPath, Rect, Shape as _};
+
+    let mut triangle = BezPath::new();
+    triangle.move_to((10.0, 10.0));
+    triangle.line_to((190.0, 10.0));
+    triangle.line_to((100.0, 90.0));
+    triangle.close_path();
+    let mut line = BezPath::new();
+    line.move_to((0.0, 95.0));
+    line.line_to((200.0, 95.0));
+    let ops = [
+        Op::Clip { path: triangle, even_odd: false },
+        Op::Fill { path: Rect::new(0.0, 0.0, 200.0, 100.0).to_path(0.1), even_odd: false, rgb: [255, 0, 0] },
+        Op::Unclip,
+        Op::Stroke { path: line, pen: Pen { rgb: [0, 0, 255], width: 2.0, cap: Cap::Flat, join: Join::Miter, miter: 4.0, dash: None } },
+    ];
+    let bytes = emf(&ops, Rect::new(0.0, 0.0, 200.0, 100.0), "DeckTeX", "vector test").expect("EMF");
+    let pdf_bytes = super::metafile_as_pdf(&bytes).expect("a PDF");
+    let pdf = hayro_syntax::Pdf::new(pdf_bytes).unwrap();
+    assert_eq!(pdf.pages().len(), 1);
+    let page = &pdf.pages()[0];
+    let r = page.media_box();
+    assert!(((r.x1 - r.x0) / (r.y1 - r.y0) - 2.0).abs() < 0.05, "the page has the picture's shape: {r:?}");
+    let (mut clips, mut fills, mut strokes, mut images) = (0, 0, 0, 0);
+    let mut ops = page.typed_operations();
+    while let Some(op) = ops.next() {
+        match op {
+            TypedInstruction::ClipNonZero(_) | TypedInstruction::ClipEvenOdd(_) => clips += 1,
+            TypedInstruction::FillPathNonZero(_) | TypedInstruction::FillPathEvenOdd(_) => fills += 1,
+            TypedInstruction::StrokePath(_) => strokes += 1,
+            TypedInstruction::XObject(_) | TypedInstruction::InlineImage(_) => images += 1,
+            _ => {}
+        }
+    }
+    assert!(clips >= 1 && fills >= 1 && strokes >= 1, "clipped fill and stroke drawn as paths: {clips} {fills} {strokes}");
+    assert_eq!(images, 0, "vectors, not a picture of them");
+    // Not a metafile: no PDF.
+    assert!(super::metafile_as_pdf(b"not a metafile").is_none());
+    assert!(super::metafile_as_pdf(&bytes[..bytes.len() / 3]).is_none_or(|p| hayro_syntax::Pdf::new(p).is_ok()));
+}

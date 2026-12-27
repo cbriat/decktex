@@ -802,6 +802,171 @@ fn glyph_text_ranges(text: &str, chars: (usize, usize), cells: &[(usize, char)],
     (0..n).map(|gi| cells.get(gi).map_or(text.len()..text.len(), |&(ci, _)| byte(ci)..byte(end(ci)))).collect()
 }
 
+/// A WMF or EMF picture as a one-page PDF of the same drawing, its vectors kept (LaTeX includes
+/// PDF, not metafiles): paths, clips and bitmaps as the file has them, text as the outlines of the
+/// glyphs slides would draw it in (so it is not selectable), pattern fills in their average colour.
+/// `None` when it doesn't parse or has no size.
+pub fn metafile_as_pdf(bytes: &[u8]) -> Option<Vec<u8>> {
+    use craft_metafile::{Cap, Item, Join, PlacedItem};
+    let mut pic = craft_metafile::parse(bytes).ok()?;
+    if !pic.has_size() {
+        return None;
+    }
+    // The page as large as the picture's frame when that is a plausible size in points (it is
+    // included at the size the slide shows it anyway), else 720 pt on its longer side.
+    let (pw, ph) = (f64::from(pic.width), f64::from(pic.height));
+    let longer = pw.max(ph);
+    let k = if (36.0..=5000.0).contains(&longer) { 1.0 } else { 720.0 / longer };
+    let (w, h) = (pw * k, ph * k);
+    let size = Size::from_wh(w as f32, h as f32)?;
+    let images: Vec<Option<Image>> = pic.items.iter_mut().map(|it| it.take_pixels().map(|(iw, ih, px)| Image::from_rgba8(px, iw, ih))).collect();
+    let fill = |c: [u8; 4], even_odd: bool| Fill {
+        paint: krilla::color::rgb::Color::new(c[0], c[1], c[2]).into(),
+        opacity: NormalizedF32::new(f32::from(c[3]) / 255.0).unwrap_or(NormalizedF32::ONE),
+        rule: if even_odd { krilla::paint::FillRule::EvenOdd } else { krilla::paint::FillRule::NonZero },
+    };
+    let stroke = |c: [u8; 4], s: &kurbo::Stroke| krilla::paint::Stroke {
+        paint: krilla::color::rgb::Color::new(c[0], c[1], c[2]).into(),
+        width: s.width as f32,
+        miter_limit: s.miter_limit as f32,
+        line_cap: match s.start_cap {
+            kurbo::Cap::Round => krilla::paint::LineCap::Round,
+            kurbo::Cap::Square => krilla::paint::LineCap::Square,
+            kurbo::Cap::Butt => krilla::paint::LineCap::Butt,
+        },
+        line_join: match s.join {
+            kurbo::Join::Round => krilla::paint::LineJoin::Round,
+            kurbo::Join::Bevel => krilla::paint::LineJoin::Bevel,
+            kurbo::Join::Miter => krilla::paint::LineJoin::Miter,
+        },
+        opacity: NormalizedF32::new(f32::from(c[3]) / 255.0).unwrap_or(NormalizedF32::ONE),
+        dash: (!s.dash_pattern.is_empty())
+            .then(|| krilla::paint::StrokeDash { array: s.dash_pattern.iter().map(|d| *d as f32).collect(), offset: s.dash_offset as f32 }),
+    };
+    let mut writer = Writer::new(Default::default(), Metadata::default());
+    {
+        let mut page = writer.document_mut().start_page_with(PageSettings::new(size));
+        let mut s = page.surface();
+        for item in pic.place(kurbo::Rect::new(0.0, 0.0, w, h), [0.0; 4]) {
+            let (region, clips) = match &item {
+                PlacedItem::Path { region, clips, .. }
+                | PlacedItem::Bitmap { region, clips, .. }
+                | PlacedItem::Pattern { region, clips, .. }
+                | PlacedItem::Text { region, clips, .. } => (region.clone(), clips.clone()),
+            };
+            // The device context's clip, then every clip path.
+            let mut pushed = 0;
+            if let Some(path) = region.as_deref().and_then(to_path) {
+                s.push_clip_path(&path, &krilla::paint::FillRule::NonZero);
+                pushed += 1;
+            }
+            for c in &clips {
+                if let Some(path) = to_path(&c.path) {
+                    s.push_clip_path(&path, if c.even_odd { &krilla::paint::FillRule::EvenOdd } else { &krilla::paint::FillRule::NonZero });
+                    pushed += 1;
+                }
+            }
+            match item {
+                PlacedItem::Path { path, fill: f, stroke: st, line, even_odd, .. } => {
+                    if let Some(path) = to_path(&path) {
+                        s.set_fill(f.map(|c| fill(c, even_odd)));
+                        // A cosmetic (zero-width) pen stays a hairline.
+                        s.set_stroke(st.map(|(c, sw)| {
+                            let cap = match line.cap {
+                                Cap::Round => kurbo::Cap::Round,
+                                Cap::Square => kurbo::Cap::Square,
+                                Cap::Flat => kurbo::Cap::Butt,
+                            };
+                            let join = match line.join {
+                                Join::Round => kurbo::Join::Round,
+                                Join::Bevel => kurbo::Join::Bevel,
+                                Join::Miter => kurbo::Join::Miter,
+                            };
+                            let mut pen = kurbo::Stroke::new(sw).with_caps(cap).with_join(join).with_miter_limit(f64::from(line.miter_limit));
+                            let dash: Vec<f64> = line.dash.iter().map(|d| f64::from(*d)).collect();
+                            if dash.iter().all(|d| d.is_finite() && *d >= 0.0) && dash.iter().sum::<f64>() > 0.0 {
+                                pen = pen.with_dashes(0.0, dash);
+                            }
+                            stroke(c, &pen)
+                        }));
+                        s.draw_path(&path);
+                        s.set_fill(None);
+                        s.set_stroke(None);
+                    }
+                }
+                PlacedItem::Bitmap { index, rect, transform, .. } => {
+                    if let Some(Some(image)) = images.get(index) {
+                        let c = transform.as_coeffs();
+                        // Upright: stretched into its rectangle; else the unit square turned into place.
+                        let (place, side) = if c[1] == 0.0 && c[2] == 0.0 {
+                            (Affine::translate((rect.x0, rect.y0)), Size::from_wh(rect.width() as f32, rect.height() as f32))
+                        } else {
+                            (transform, Size::from_wh(1.0, 1.0))
+                        };
+                        if let Some(side) = side {
+                            s.push_transform(&tf(place));
+                            s.draw_image(image.clone(), side);
+                            s.pop();
+                        }
+                    }
+                }
+                PlacedItem::Pattern { index, path, even_odd, .. } => {
+                    if let (Some(Item::Pattern { tile, .. }), Some(path)) = (pic.items.get(index), to_path(&path)) {
+                        s.set_fill(Some(fill(average_rgba(&tile.rgba), even_odd)));
+                        s.draw_path(&path);
+                        s.set_fill(None);
+                    }
+                }
+                PlacedItem::Text { index, transform, clip, .. } => {
+                    if let Some(Item::Text(t)) = pic.items.get(index) {
+                        let bounded = clip.and_then(|r| to_path(&kurbo::Shape::to_path(&r, 0.1)));
+                        if let Some(b) = &bounded {
+                            s.push_clip_path(b, &krilla::paint::FillRule::NonZero);
+                        }
+                        for piece in deckcraft_render::metafile::text_paths(t, transform) {
+                            let Some(path) = to_path(&piece.path) else { continue };
+                            match &piece.stroke {
+                                Some(pen) => s.set_stroke(Some(stroke(piece.color, pen))),
+                                None => s.set_fill(Some(fill(piece.color, false))),
+                            }
+                            s.draw_path(&path);
+                            s.set_fill(None);
+                            s.set_stroke(None);
+                        }
+                        if bounded.is_some() {
+                            s.pop();
+                        }
+                    }
+                }
+            }
+            for _ in 0..pushed {
+                s.pop();
+            }
+        }
+        s.finish();
+        page.finish();
+    }
+    writer.finish().ok()
+}
+
+/// The alpha-weighted average of straight RGBA pixels.
+fn average_rgba(px: &[u8]) -> [u8; 4] {
+    let (mut r, mut g, mut b, mut a, mut n) = (0u64, 0u64, 0u64, 0u64, 0u64);
+    for p in px.as_chunks::<4>().0 {
+        let w = u64::from(p[3]);
+        r += u64::from(p[0]) * w;
+        g += u64::from(p[1]) * w;
+        b += u64::from(p[2]) * w;
+        a += w;
+        n += 1;
+    }
+    if a == 0 || n == 0 {
+        return [0; 4];
+    }
+    let c = |v: u64| u8::try_from(v / a).unwrap_or(u8::MAX);
+    [c(r), c(g), c(b), u8::try_from(a / n).unwrap_or(u8::MAX)]
+}
+
 fn to_path(bp: &kurbo::BezPath) -> Option<krilla::geom::Path> {
     use kurbo::PathEl;
     let mut pb = krilla::geom::PathBuilder::new();

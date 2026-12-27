@@ -20,7 +20,7 @@ mod light;
 mod compound;
 mod extent;
 mod images;
-mod metafile;
+pub mod metafile;
 mod morph_path;
 mod morph_text;
 mod paint;

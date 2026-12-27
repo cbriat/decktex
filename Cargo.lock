@@ -2692,6 +2692,7 @@ dependencies = [
 name = "deckcraft-pdf"
 version = "0.21.0"
 dependencies = [
+ "craft-metafile",
  "craft-pdf",
  "deckcraft-fonts",
  "deckcraft-model",

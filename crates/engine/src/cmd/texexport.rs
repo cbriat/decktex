@@ -106,6 +106,11 @@ impl Writer<'_> {
                 Some(pdf) => ("pdf", pdf),
                 None => ("png", as_png(&item.data)?),
             },
+            // EMF and WMF as a PDF of their vectors too; else as PNG.
+            "image/x-emf" | "image/emf" | "image/x-wmf" | "image/wmf" => match deckcraft_pdf::metafile_as_pdf(&item.data) {
+                Some(pdf) => ("pdf", pdf),
+                None => ("png", as_png(&item.data)?),
+            },
             t if t.starts_with("image/") => ("png", as_png(&item.data)?),
             _ => return None,
         };

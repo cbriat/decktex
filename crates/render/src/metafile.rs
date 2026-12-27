@@ -115,7 +115,17 @@ pub fn rasterize(bytes: &[u8], side: u32) -> Option<image::RgbaImage> {
                 if let Some(c) = clip {
                     ctx.push_clip_layer(&c.to_path(0.1));
                 }
-                draw_text(ctx, t, transform);
+                ctx.set_fill_rule(peniko::Fill::NonZero);
+                for piece in text_paths(t, transform) {
+                    ctx.set_paint(rgba(piece.color));
+                    match piece.stroke {
+                        Some(stroke) => {
+                            ctx.set_stroke(stroke);
+                            ctx.stroke_path(&piece.path);
+                        }
+                        None => ctx.fill_path(&piece.path),
+                    }
+                }
                 if clip.is_some() {
                     ctx.pop_layer();
                 }
@@ -160,7 +170,7 @@ fn clipped(ctx: &mut RenderContext, region: Option<&BezPath>, clips: &[Arc<Place
 }
 
 /// A GDI pen as a stroke `width` wide (target units): its caps, joins, miter limit and dashes.
-fn pen(width: f64, line: &LineStyle) -> kurbo::Stroke {
+pub fn pen(width: f64, line: &LineStyle) -> kurbo::Stroke {
     let cap = match line.cap {
         Cap::Round => kurbo::Cap::Round,
         Cap::Square => kurbo::Cap::Square,
@@ -186,8 +196,19 @@ struct Glyph {
     y: f64,
 }
 
-/// Draws a text item; `m` maps its text space to the output.
-fn draw_text(ctx: &mut RenderContext, t: &Text, m: Affine) {
+/// What a metafile's text item draws, in order: its background, its glyphs' outlines (each
+/// stroked too when a regular face stands in for bold), its underline and strike-out.
+pub struct TextPaint {
+    pub path: BezPath,
+    /// Straight RGBA.
+    pub color: [u8; 4],
+    /// Stroked with this pen, else filled (non-zero).
+    pub stroke: Option<kurbo::Stroke>,
+}
+
+/// The shapes a text item draws; `m` maps its text space to the output.
+pub fn text_paths(t: &Text, m: Affine) -> Vec<TextPaint> {
+    let mut out = Vec::new();
     let db = FontDb::global();
     let font = &t.font;
     let family = if font.family.trim().is_empty() { "Arial" } else { font.family.trim() };
@@ -212,7 +233,7 @@ fn draw_text(ctx: &mut RenderContext, t: &Text, m: Affine) {
     };
     let k = em / upem;
     if !k.is_finite() || k <= 0.0 {
-        return;
+        return out;
     }
     // Characters as drawn: symbol fonts (Wingdings…) map like bullets; each character takes the
     // face that has it.
@@ -297,15 +318,12 @@ fn draw_text(ctx: &mut RenderContext, t: &Text, m: Affine) {
         VAlign::Bottom => -d,
     };
     let at = m * Affine::translate((x0, base));
-    ctx.set_fill_rule(peniko::Fill::NonZero);
     if let Some(bg) = t.background
         && width > 0.0
     {
-        ctx.set_paint(rgba(bg));
-        ctx.fill_path(&(at * Rect::new(0.0, -a, width, d).to_path(0.1)));
+        out.push(TextPaint { path: at * Rect::new(0.0, -a, width, d).to_path(0.1), color: bg, stroke: None });
     }
-    let color = rgba(t.color);
-    ctx.set_paint(color);
+    let color = t.color;
     for (g, _) in &shaped {
         let path = db.outline(&g.face, g.gid);
         if path.elements().is_empty() {
@@ -322,10 +340,12 @@ fn draw_text(ctx: &mut RenderContext, t: &Text, m: Affine) {
         if p.elements().len() > 10_000 || p.bounding_box().width() > 1e6 || p.bounding_box().height() > 1e6 {
             continue;
         }
-        ctx.fill_path(&p);
-        if bold && g.face.weight < 600.0 {
-            ctx.set_stroke(kurbo::Stroke::new(em * 0.025 * scale_of(at)).with_join(kurbo::Join::Round));
-            ctx.stroke_path(&p);
+        let fake_bold = bold && g.face.weight < 600.0;
+        if fake_bold {
+            out.push(TextPaint { path: p.clone(), color, stroke: None });
+            out.push(TextPaint { path: p, color, stroke: Some(kurbo::Stroke::new(em * 0.025 * scale_of(at)).with_join(kurbo::Join::Round)) });
+        } else {
+            out.push(TextPaint { path: p, color, stroke: None });
         }
     }
     // Underline and strike-out: the font's own positions and thickness.
@@ -344,8 +364,9 @@ fn draw_text(ctx: &mut RenderContext, t: &Text, m: Affine) {
         deco(font.strike, metrics.as_ref().and_then(|m| m.strikeout), (em * 0.26, em / 20.0)),
     ];
     for r in lines.into_iter().flatten() {
-        ctx.fill_path(&(at * r.to_path(0.1)));
+        out.push(TextPaint { path: at * r.to_path(0.1), color, stroke: None });
     }
+    out
 }
 
 /// Mean scale of an affine transform's linear part.
