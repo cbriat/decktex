@@ -473,7 +473,7 @@ fn shape_tex(tex: &mut String, out: &mut Writer, ctx: &Ctx, shape: &Shape, (x, y
             return;
         }
         ShapeKind::Picture { fill } => match out.picture(fill.media) {
-            Some(file) => format!("\\includegraphics[width={},height={}]{{{file}}}\n", bp(w), bp(h)),
+            Some(file) => picture_tex(&file, w, h, fill, shape.xfrm.unwrap_or_default()),
             None => {
                 out.note(format!("a picture in a format LaTeX cannot include (“{name}”)"));
                 format!("% picture “{name}”: its format cannot be included by LaTeX\n")
@@ -559,8 +559,65 @@ fn shape_tex(tex: &mut String, out: &mut Writer, ctx: &Ctx, shape: &Shape, (x, y
     tex.push_str("\\end{textblock*}\n");
 }
 
+/// Picture `file` in a `w`×`h` box as the slide shows it: cropped (`fill.crop`: the left, top,
+/// right and bottom shares of the image cut off, negative ones padding), rotated and flipped with
+/// its shape, and see-through. A cropped picture stays the whole file: TikZ draws it larger, shifted,
+/// behind a clip as large as the box, so the crop can be changed in the source.
+fn picture_tex(file: &str, w: f64, h: f64, fill: &deckcraft_model::style::PictureFill, x: deckcraft_geom::Xfrm) -> String {
+    let [l, t, r, b] = fill.crop.map(|v| if v.is_finite() { v } else { 0.0 });
+    let (kept_w, kept_h) = (1.0 - l - r, 1.0 - t - b);
+    let cropped = [l, t, r, b].iter().any(|v| v.abs() > 1e-6) && kept_w > 1e-3 && kept_h > 1e-3;
+    let turned = x.rot.rem_euclid(360.0).abs() > 1e-6 || x.flip_h || x.flip_v;
+    let alpha = fill.alpha.filter(|a| a.is_finite() && *a < 0.999).map(|a| a.max(0.0));
+    if !cropped && !turned && alpha.is_none() {
+        return format!("\\includegraphics[width={},height={}]{{{file}}}\n", bp(w), bp(h));
+    }
+    // The whole image's size and place, so that its kept part fills the box.
+    let (iw, ih) = if cropped { (w / kept_w, h / kept_h) } else { (w, h) };
+    let (ox, oy) = if cropped { (-l * iw, -t * ih) } else { (0.0, 0.0) };
+    let mut out = String::new();
+    if cropped {
+        let pct = |v: f64| round(v * 100.0);
+        let _ = writeln!(out, "% cropped: left {}%, top {}%, right {}%, bottom {}%", pct(l), pct(t), pct(r), pct(b));
+    }
+    let _ = writeln!(out, "\\begin{{tikzpicture}}[x=1bp,y=-1bp]");
+    let _ = writeln!(out, "\\useasboundingbox (0,0) rectangle ({},{});", round(w), round(h));
+    // Turned about the box's centre: DrawingML turns clockwise; TikZ's y points up.
+    let mut scope = Vec::new();
+    if x.rot.rem_euclid(360.0).abs() > 1e-6 {
+        scope.push(format!("rotate around={{{}:({},{})}}", round(-x.rot), round(w / 2.0), round(h / 2.0)));
+    }
+    if x.flip_h || x.flip_v {
+        let (sx, sy) = (if x.flip_h { -1 } else { 1 }, if x.flip_v { -1 } else { 1 });
+        let (cx, cy) = (round(w / 2.0), round(h / 2.0));
+        scope.push(format!("shift={{({cx},{cy})}}, xscale={sx}, yscale={sy}, shift={{(-{cx},-{cy})}}"));
+    }
+    if let Some(a) = alpha {
+        scope.push(format!("transparency group, opacity={}", round(a)));
+    }
+    if scope.is_empty() {
+        out.push_str("\\begin{scope}\n");
+    } else {
+        let _ = writeln!(out, "\\begin{{scope}}[{}]", scope.join(", "));
+    }
+    if cropped {
+        let _ = writeln!(out, "\\clip (0,0) rectangle ({},{});", round(w), round(h));
+    }
+    let _ = writeln!(
+        out,
+        "\\node[anchor=north west, inner sep=0pt, outer sep=0pt, transform shape] at ({},{}) {{\\includegraphics[width={},height={}]{{{file}}}}};",
+        round(ox),
+        round(oy),
+        bp(iw),
+        bp(ih)
+    );
+    out.push_str("\\end{scope}\n\\end{tikzpicture}\n");
+    out
+}
+
 fn round(v: f64) -> String {
-    format!("{}", (v * 100.0).round() / 100.0)
+    // (+ 0.0 turns a negative zero into 0, which `-0` would otherwise print.)
+    format!("{}", (v * 100.0).round() / 100.0 + 0.0)
 }
 
 /// DeckCraft's drawing of shape `shape` (a chart) on the slide being written, as a PNG file.
@@ -941,5 +998,22 @@ mod tests {
         assert_eq!(tex.matches("\\onslide<3->{").count(), 2, "with the previous effect: the same step");
         // The exit leaves on the last click, a step that only it names.
         assert!(tex.contains("\\onslide<1-3>{") && tex.contains("\\only<4>{}"));
+    }
+
+    #[test]
+    fn a_cropped_turned_picture_keeps_its_file_and_shows_the_kept_part() {
+        let png = deckcraft_render::Image { width: 4, height: 2, pixels: vec![255; 4 * 2 * 4] }.to_png();
+        let mut s = Session::with_new();
+        s.execute("insert.picture", &json!({"data": crate::cmd::base64_encode(&png), "name": "p.png", "rect": [100, 100, 200, 100]})).unwrap();
+        s.execute("picture.crop", &json!({"left": 0.25, "right": 0.25})).unwrap();
+        s.execute("shape.sizePosition", &json!({"rot": 90})).unwrap();
+        let tex = beamer(&s.doc().unwrap().doc, "deck").tex;
+        // The whole picture, twice as wide as the box (half of it is cut off), shifted left by a
+        // quarter of its width, behind a clip as large as the box; turned with its shape.
+        let clip = tex.find("\\clip (0,0) rectangle (200,100);").expect("a clip as large as the box");
+        let node = tex.find("at (-100,0) {\\includegraphics[width=400bp,height=100bp]").expect("the whole picture, shifted");
+        assert!(clip < node);
+        assert!(tex.contains("rotate around={-90:(100,50)}"));
+        assert!(tex.contains("% cropped: left 25%, top 0%, right 25%, bottom 0%"));
     }
 }
