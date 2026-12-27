@@ -37,15 +37,15 @@ out, themes, shapes, tables, charts, animations, the slide show, PDF export).
 
 - **macOS**: open the DMG and drag DeckTeX to Applications. On first launch macOS says it cannot
   check the app: open System Settings ▸ Privacy & Security and choose **Open Anyway** (or run
-  `xattr -dr com.apple.quarantine /Applications/DeckCraft.app` once).
+  `xattr -dr com.apple.quarantine /Applications/DeckTeX.app` once).
 - **Windows**: SmartScreen may warn about an unknown publisher: choose **More info ▸ Run anyway**.
 - **Linux**: make the AppImage executable (`chmod +x decktex-0.1.0-linux-x86_64.AppImage`) and run it.
 
 ## Good to know
 
-- The app shows the name DeckTeX; inside, it keeps DeckCraft's names: the app bundle is
-  `DeckCraft.app`, the programs are `deckcraft` and `deckcraft-cli`, and presentations save as
-  `.deckcraft` (or `.pptx`). If you also use DeckCraft, both share the same settings folder.
+- Inside, DeckTeX keeps DeckCraft's names: the programs are `deckcraft` and `deckcraft-cli`, and
+  presentations save as `.deckcraft` (or `.pptx`). If you also use DeckCraft, both share the same
+  settings folder.
 - Equation typesetting and the LaTeX export's PDF use the built-in TeX engine; the `.tex` export
   also typesets with your own TeX installation (LuaLaTeX or XeLaTeX for the deck's own fonts).
 - Online videos need `yt-dlp` (and `ffmpeg` to re-encode), installed separately.

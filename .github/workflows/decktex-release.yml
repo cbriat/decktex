@@ -3,8 +3,8 @@
 # packaging/decktex/RELEASE-X.Y.Z.md. Run by hand (workflow_dispatch), it builds and keeps the files
 # as workflow artifacts without drafting a release.
 #
-# DeckCraft's own release workflows (release.yml and the nightly ones) need the ArtCraft team's
-# secrets and do not apply to DeckTeX; disable them in this repository's Actions tab.
+# DeckCraft's own workflows (its CI, releases and nightlies, which need the ArtCraft team's secrets)
+# are removed from this branch; when a merge from DeckCraft brings them back, remove them again.
 name: DeckTeX release
 
 on:
