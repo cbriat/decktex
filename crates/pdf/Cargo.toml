@@ -13,7 +13,7 @@ deckcraft-model = { workspace = true }
 deckcraft-fonts = { workspace = true }
 deckcraft-text = { workspace = true }
 deckcraft-render = { workspace = true }
-craft-pdf = { workspace = true }
+craft-pdf = { workspace = true, features = ["write-svg"] }
 kurbo = { workspace = true }
 serde = { workspace = true }
 thiserror = { workspace = true }

@@ -1061,9 +1061,34 @@ pub fn export(p: &Presentation) -> Result<Vec<u8>, PptxError> {
 /// Write a package for `ext`: `potx` (template) and `ppsx` (slide show) differ from `pptx` only in
 /// the main part's content type.
 pub fn export_as(p: &Presentation, ext: &str) -> Result<Vec<u8>, PptxError> {
+    export_as_with(p, ext, &|_| None)
+}
+
+/// [`export_as`], each SVG picture written as PowerPoint writes one: a PNG of it (`svg_png` draws
+/// it) with the SVG as the picture's extension, so readers without SVG show the PNG. An SVG that
+/// `svg_png` cannot draw is written as it is.
+pub fn export_as_with(p: &Presentation, ext: &str, svg_png: &dyn Fn(&[u8]) -> Option<Vec<u8>>) -> Result<Vec<u8>, PptxError> {
     check_table_caps(p)?;
     let ext = ext.trim_start_matches('.').to_ascii_lowercase();
-    let mut exported = convert::pres_to_craft(p);
+    let mut next = p.media.iter().map(|m| m.id.0).max().unwrap_or(0);
+    let mut copies = Vec::new();
+    let mut pngs = Vec::new();
+    for m in p.media.iter().filter(|m| m.content_type == "image/svg+xml" && m.link.is_none()) {
+        let Some(png) = svg_png(&m.data) else { continue };
+        next += 1;
+        let id = craft_pptx::MediaId(next);
+        let stem = m.name.rsplit_once('.').map_or(m.name.as_str(), |(s, _)| s);
+        pngs.push(craft_pptx::MediaItem {
+            id,
+            name: format!("{stem}.png"),
+            content_type: "image/png".into(),
+            data: std::sync::Arc::new(png),
+            link: None,
+        });
+        copies.push((m.id, id));
+    }
+    let mut exported = convert::with_svg_copies(copies, || convert::pres_to_craft(p));
+    exported.media.extend(pngs);
     audio::convert_embedded_flac(&mut exported)?;
     let bytes = craft_pptx::export_as(&exported, &DeckDefaults, &ext)?;
     patch_exported_slides(p, bytes)

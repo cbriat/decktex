@@ -54,6 +54,14 @@ pub(crate) fn open(app: &SlideApp, ctx: &egui::Context, params: &Value) -> Hoste
                 if let Some(picked) = output.host_picked {
                     family = picked;
                 }
+                // A style row of an expanded family (Light, Medium…): its weight joins the name, and
+                // the Bold and Italic boxes follow it.
+                if let (Some(picked), Some(style)) = (&output.picked, &output.picked_style) {
+                    let (named, bold, italic) = deckcraft_fonts::family_for_style(picked, style);
+                    family = named;
+                    fields.set("bold", bold);
+                    fields.set("italic", italic);
+                }
                 custom.gesture(&output.edit.events);
                 custom.unparsed(output.edit.unparsed);
                 if fields.text("family") != Some(family.as_str()) {

@@ -193,6 +193,7 @@ impl SlideApp {
             presenter_disabled: false,
             hide_about_community_link: false,
             show: None,
+            window_restore: None,
             anim_preview: None,
             reuse_target: None,
             media: media::MediaHost::new(audio_out),
@@ -513,6 +514,7 @@ impl SlideApp {
         } else if ctx.current_pass_index() == 0 && self.tick_anim_preview(ctx.input(|i| i.time)) {
             ctx.request_repaint();
         }
+        self.place_show_windows(&ctx);
         let show_page = self.show.is_some();
         let page_kind = match (self.show.as_ref(), self.session.active()) {
             (Some(show), Some(doc)) => show.page_kind(&doc.doc, self.services.presenter.is_some()),

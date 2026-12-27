@@ -12,6 +12,8 @@ workspace = true
 deckcraft-geom = { workspace = true }
 deckcraft-color = { workspace = true }
 craft-metafile = { workspace = true }
+# SVG pictures: parsed and drawn within limits (usvg and resvg at the version every Craft app shares).
+craft-svg = { workspace = true, features = ["tree-render"] }
 deckcraft-model = { workspace = true }
 deckcraft-anim = { workspace = true }
 deckcraft-fonts = { workspace = true }
@@ -26,6 +28,8 @@ skrifa = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 vello_cpu = { workspace = true, features = ["multithreading"] }
+# An SVG's text in the fonts installed on the system, as well as the bundled ones.
+craft-svg = { workspace = true, features = ["tree-render-system-fonts"] }
 
 [dev-dependencies]
 craft-metafile = { workspace = true, features = ["write"] }

@@ -464,3 +464,30 @@ fn disabling_system_fallback_gates_automatic_family_loads() {
     db.set_system_fallback(false);
     assert!(!db.system_fallback_enabled());
 }
+
+#[test]
+fn a_family_named_with_its_weight_finds_the_base_family() {
+    // macOS names Helvetica Neue's faces "Helvetica Neue" + "Light", with no "Helvetica Neue
+    // Light" family of their own; PowerPoint writes "Helvetica Neue Light". Here "Semi Bold" is
+    // written apart, so the Semibold face's own Windows name ("…Semibold") does not answer.
+    let db = FontDb::with_font_dirs(Vec::new());
+    db.set_system_fallback(false);
+    assert_eq!(db.add_font(include_bytes!("../tests/fixtures/legacy-regular.ttf").to_vec()), 1);
+    assert_eq!(db.add_font(include_bytes!("../tests/fixtures/legacy-semibold.ttf").to_vec()), 1);
+    assert!(db.has_family("DeckCraft Legacy Semi Bold"));
+    let f = db.document_face("DeckCraft Legacy Semi Bold", "Regular");
+    assert_eq!((f.family.as_str(), f.style.as_str()), ("DeckCraft Legacy", "Semibold"), "the base family's face of that weight");
+    // A weight the family does not have is a missing family, as in PowerPoint; so is a name whose
+    // last word is no weight.
+    assert!(!db.has_family("DeckCraft Legacy Light"));
+    assert!(!db.has_family("DeckCraft Legacy Sans"));
+}
+
+#[test]
+fn a_style_picks_a_family_name_as_powerpoint_names_weights() {
+    use crate::family_for_style;
+    assert_eq!(family_for_style("Helvetica Neue", "Light"), ("Helvetica Neue Light".into(), false, false));
+    assert_eq!(family_for_style("Helvetica Neue", "Light Italic"), ("Helvetica Neue Light".into(), false, true));
+    assert_eq!(family_for_style("Helvetica Neue", "Bold Italic"), ("Helvetica Neue".into(), true, true));
+    assert_eq!(family_for_style("Helvetica Neue", "Regular"), ("Helvetica Neue".into(), false, false));
+}

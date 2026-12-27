@@ -65,6 +65,16 @@ fn typeface_param(p: &Value, key: &str) -> Result<Option<String>> {
 
 pub(super) fn font(s: &mut Session, p: &Value) -> Result<Value> {
     let f = typeface_param(p, "family")?.ok_or_else(|| bad("format.font", "missing `family`"))?;
+    // A style of the family (Light, Semibold Italic…): its weight joins the family's name, as
+    // PowerPoint names weights, and bold and italic follow it.
+    let style = p.get("style").and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty());
+    let (f, flags) = match style {
+        Some(style) => {
+            let (family, bold, italic) = deckcraft_fonts::family_for_style(&f, style);
+            (family, Some((bold, italic)))
+        }
+        None => (f, None),
+    };
     // A run carries a typeface per script (ECMA-376 §21.1.2.3): `a:latin`, `a:ea` and `a:cs`.
     // Setting only the Latin one leaves a CJK run drawing -- and saving -- in whatever `a:ea`
     // named before, so the two are settable (#786). Left out, they keep their value, which is
@@ -73,6 +83,10 @@ pub(super) fn font(s: &mut Session, p: &Value) -> Result<Value> {
     let cs = typeface_param(p, "complexScript")?;
     format_run(s, &move |r| {
         r.font = Some(f.clone());
+        if let Some((bold, italic)) = flags {
+            r.bold = Some(bold);
+            r.italic = Some(italic);
+        }
         if let Some(v) = &ea {
             r.font_ea = Some(v.clone());
         }

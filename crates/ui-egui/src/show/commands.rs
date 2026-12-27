@@ -78,6 +78,9 @@ pub(crate) enum ShowCommands {
     /// Increase speaker-note text size.
     #[command(label = "Larger notes", default = "]")]
     NotesLarger,
+    /// Exchange the displays of the show and Presenter View.
+    #[command(label = "Swap screens")]
+    SwapScreens,
     /// End the show from a control or automation request.
     #[command(label = "End show")]
     End,
@@ -228,6 +231,12 @@ pub(crate) fn run_command(
         }
         NotesSmaller | NotesLarger => {
             show.nudge_notes(if command == NotesSmaller { -NOTES_STEP } else { NOTES_STEP });
+            None
+        }
+        SwapScreens => {
+            if let Some(displays) = show.displays.as_mut() {
+                displays.swap();
+            }
             None
         }
         End => {

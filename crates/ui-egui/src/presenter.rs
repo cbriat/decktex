@@ -413,6 +413,7 @@ mod tests {
                                     zoom_frame: None,
                                     current: PreviewPic::Pending,
                                     next: NextPic::Pending,
+                                    swappable: false,
                                     slides: crate::show::GridSource::Pictures(&pictures),
                                 };
                                 presenter_body(ui, cx, &model, &mut trial.sent);

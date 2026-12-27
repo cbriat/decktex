@@ -92,6 +92,11 @@ impl Writer<'_> {
             "image/png" => ("png", item.data.to_vec()),
             "image/jpeg" | "image/jpg" => ("jpg", item.data.to_vec()),
             "application/pdf" => ("pdf", item.data.to_vec()),
+            // SVG as a PDF of the same drawing (LaTeX includes PDF, not SVG); else as PNG.
+            "image/svg+xml" => match deckcraft_pdf::svg_as_pdf(&item.data) {
+                Some(pdf) => ("pdf", pdf),
+                None => ("png", as_png(&item.data)?),
+            },
             t if t.starts_with("image/") => ("png", as_png(&item.data)?),
             _ => return None,
         };
@@ -202,7 +207,7 @@ fn ranges(r: &[Range]) -> String {
 }
 
 /// A picture DeckCraft can read, as PNG.
-fn as_png(bytes: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn as_png(bytes: &[u8]) -> Option<Vec<u8>> {
     let img = deckcraft_render::decode_image(bytes)?;
     let (width, height) = img.dimensions();
     // The renderer's images are premultiplied.
@@ -809,5 +814,30 @@ mod tests {
         // Each cell's text is a node in the picture.
         assert_eq!(picture.matches("\\node[").count(), 3);
         assert!(picture.find("Head").unwrap() < picture.find("Body").unwrap());
+    }
+
+    #[test]
+    fn an_svg_picture_goes_to_powerpoint_with_a_png_and_comes_back_as_svg() {
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="60"><circle cx="30" cy="30" r="25" fill="#06c"/></svg>"##;
+        let mut s = crate::Session::with_new();
+        let data = crate::cmd::base64_encode(svg);
+        s.execute("insert.picture", &json!({"data": data, "name": "figure.svg"})).unwrap();
+        let doc = &s.doc().unwrap().doc;
+        let bytes = deckcraft_pptx::export_as_with(doc, "pptx", &crate::cmd::file::svg_png).unwrap();
+        let back = deckcraft_pptx::import(&bytes).unwrap();
+        let mut media = Vec::new();
+        for sl in &back.slides {
+            deckcraft_model::walk(&sl.shapes, &mut |sh, _| {
+                if let deckcraft_model::ShapeKind::Picture { fill } = &sh.kind {
+                    media.push(fill.media);
+                }
+            });
+        }
+        let item = back.media(media[0]).unwrap();
+        assert_eq!(item.content_type, "image/svg+xml", "the picture is the SVG again");
+        assert!(back.media.iter().any(|m| m.content_type == "image/png"), "written with a PNG for readers without SVG");
+        // The LaTeX export includes it as a PDF of the drawing.
+        let files = crate::cmd::file::tex_files(doc, "deck");
+        assert!(files.iter().any(|(name, bytes)| name.ends_with(".pdf") && bytes.starts_with(b"%PDF")));
     }
 }

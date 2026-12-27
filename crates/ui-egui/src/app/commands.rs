@@ -236,7 +236,19 @@ impl SlideApp {
                     s.keep_cursor = self.ui.show_keep_cursor;
                 }
             }
+            "show.screens" => {
+                let Some(displays) = self.show.as_mut().and_then(|s| s.displays.as_mut()) else { return Ok(Value::Null) };
+                if p.get("swap").and_then(Value::as_bool) == Some(true) {
+                    displays.swap();
+                }
+                return Ok(json!({"audience": displays.audience.key.name, "presenter": displays.presenter.key.name, "moving": displays.moving()}));
+            }
             "show.end" => {
+                if let Some(d) = self.show.as_ref().and_then(|s| s.displays.as_ref())
+                    && let Some(rect) = d.restore
+                {
+                    self.window_restore = Some((rect, d.seen() + crate::show::displays::SETTLE_SECS));
+                }
                 self.show = None;
                 self.media.stop_owned(media::Owner::Show);
             }

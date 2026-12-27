@@ -73,6 +73,8 @@ pub struct PresenterModel<'a> {
     /// The whole next slide, its pending state, or the end of the show.
     pub next: NextPic<'a>,
     /// Pictures for this presenter's All slides grid.
+    /// Whether the show and this view are on two displays they can exchange.
+    pub swappable: bool,
     pub slides: GridSource<'a>,
 }
 
@@ -122,6 +124,10 @@ pub fn presenter_body(ui: &mut egui::Ui, _cx: &mut BodyCx<'_>, model: &Presenter
                 Button::command(ShowCommands::TimerReset).label(Word::plain("Reset")).show(ui);
                 for command in [ShowCommands::Black, ShowCommands::White, ShowCommands::Grid, ShowCommands::Zoom] {
                     ToggleButton::command(command).show(ui);
+                }
+                // With two displays: the show and this view change places.
+                if model.swappable {
+                    Button::command(ShowCommands::SwapScreens).label(Word::plain(tl!("Swap screens"))).show(ui);
                 }
             });
             let aspect = slide_aspect(model.aspect);

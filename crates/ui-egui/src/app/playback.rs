@@ -16,6 +16,43 @@ pub(crate) fn second_display(ctx: &egui::Context) -> bool {
 }
 
 impl SlideApp {
+    /// Places the windows of a show with Presenter View on two displays, before the show's first
+    /// pass takes the screen: the presenter keeps the display the main window is on, the show
+    /// goes to the largest other one. Also takes the main window back where it was after such a
+    /// show. Nothing happens with one display, in a browser, or where the platform lists none.
+    pub(crate) fn place_show_windows(&mut self, ctx: &egui::Context) {
+        let host = WindowHost::of(ctx);
+        let now = frame::clock(ctx);
+        let main = egui::ViewportId::ROOT;
+        if let Some((rect, until)) = self.window_restore {
+            let back = host.facts(main).and_then(|f| f.outer).is_some_and(|outer| (outer.min - rect.min).length() < 2.0);
+            if back || now >= until {
+                self.window_restore = None;
+            } else if self.show.is_none() {
+                host.set_outer(main, rect);
+                frame::request_repaint_after(ctx, show::displays::RETRY_SECS);
+            }
+        }
+        let remote = self.services.presenter.is_some();
+        let Some(show) = self.show.as_mut() else { return };
+        if show.started || show.displays.is_some() || show.reading || remote {
+            return;
+        }
+        let presenter = match show.presenter_start {
+            show::PresenterStart::Off => false,
+            show::PresenterStart::Forced => true,
+            show::PresenterStart::Setting => second_display(ctx),
+        };
+        if !presenter {
+            return;
+        }
+        let monitors = host.monitors();
+        if let Some((audience, presenter)) = show::displays::choose(&monitors, host.monitor_of(main).as_ref()) {
+            let restore = host.facts(main).and_then(|f| f.outer);
+            show.displays = Some(show::displays::Displays::new(audience, presenter, restore, now));
+        }
+    }
+
     /// Disable Presenter View for an embedded app. Set before starting the first slide show.
     pub fn disable_presenter_view(&mut self) {
         self.presenter_disabled = true;

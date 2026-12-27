@@ -237,6 +237,9 @@ pub struct SlideApp {
     pub(crate) hide_about_community_link: bool,
     /// The running slide show.
     pub show: Option<show::Show>,
+    /// Where the main window goes back to after a show moved it to another display (outer rect in
+    /// points), and until when that move is tried.
+    pub(crate) window_restore: Option<(egui::Rect, f64)>,
     anim_preview: Option<AnimPreview>,
     reuse_target: Option<FileTarget>,
     /// Audio and video playback for editor and show commands.

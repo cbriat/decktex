@@ -70,7 +70,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Font",
             ["Home", "Font"],
             None,
-            "{family, eastAsia?: family, complexScript?: family} — `family` is the Latin typeface (`a:latin`); the other two set the East Asian (`a:ea`) and complex-script (`a:cs`) typefaces, which are left alone when not given",
+            "{family, style?: Light|Semibold Italic|…, eastAsia?: family, complexScript?: family} — `family` is the Latin typeface (`a:latin`); `style` picks one of its styles as PowerPoint names weights (Light joins the name, \"Helvetica Neue Light\"; Bold and Italic set bold and italic); the other two set the East Asian (`a:ea`) and complex-script (`a:cs`) typefaces, which are left alone when not given",
             has_text_or_shapes,
             font
         ),
@@ -410,6 +410,18 @@ mod tests {
         assert_eq!(state["align"], json!("ctr"), "paragraph state comes from the cell, not the table shape");
         assert_eq!(state["bold"], json!(true), "run state already read the cell");
         Ok(())
+    }
+
+    #[test]
+    fn a_font_style_names_its_weight_and_sets_bold_and_italic_in_one_undo() {
+        let mut s = shape();
+        s.execute("format.bold", &json!({"on": true})).unwrap();
+        let before = s.doc().unwrap().history.undo.len();
+        s.execute("format.font", &json!({"family": "Helvetica Neue", "style": "Light Italic"})).unwrap();
+        assert_eq!(s.doc().unwrap().history.undo.len(), before + 1);
+        let r = props(&s);
+        assert_eq!(r.font.as_deref(), Some("Helvetica Neue Light"));
+        assert_eq!((r.bold, r.italic), (Some(false), Some(true)), "a light face is not bold");
     }
 
     #[test]

@@ -133,6 +133,7 @@ pub(super) fn presenter_pass(ui: &mut Ui, app: &mut crate::SlideApp, show: &mut 
                     None => NextPic::End,
                     Some(_) => show.frames.next_texture().map_or(NextPic::Pending, NextPic::Shown),
                 },
+                swappable: show.displays.is_some(),
                 slides: super::GridSource::Deck { doc, thumbs: &thumbs, source: &source },
             };
             ViewportWindow::new(Word::plain("Presenter View — DeckCraft"))
@@ -152,6 +153,12 @@ pub(super) fn presenter_pass(ui: &mut Ui, app: &mut crate::SlideApp, show: &mut 
                 .is_some()
         };
         show.presenter_viewport = viewport;
+        // With two displays: Presenter View moves to its own once the show is on the other.
+        if let (Some(vp), Some(displays)) = (viewport, show.displays.as_mut())
+            && displays.move_presenter(&craft::ui::runtime::windows::WindowHost::of(ui.ctx()), vp, craft::ui::runtime::frame::clock(ui.ctx()))
+        {
+            craft::ui::runtime::frame::request_repaint_after(ui.ctx(), super::displays::RETRY_SECS);
+        }
         let mut keep = true;
         for command in out {
             if !apply_command(show, doc, now, command, &zoom) {

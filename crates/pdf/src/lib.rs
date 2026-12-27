@@ -819,3 +819,40 @@ fn to_path(bp: &kurbo::BezPath) -> Option<krilla::geom::Path> {
 
 #[cfg(test)]
 mod tests;
+
+/// The fonts an SVG's text is set in when it becomes PDF: the bundled ones, and the system's where
+/// there are any.
+fn svg_fonts() -> std::sync::Arc<write::svg::usvg::fontdb::Database> {
+    static FONTS: std::sync::OnceLock<std::sync::Arc<write::svg::usvg::fontdb::Database>> = std::sync::OnceLock::new();
+    FONTS
+        .get_or_init(|| {
+            let mut db = write::svg::usvg::fontdb::Database::new();
+            for data in deckcraft_fonts::bundled() {
+                db.load_font_data(data.to_vec());
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            db.load_system_fonts();
+            std::sync::Arc::new(db)
+        })
+        .clone()
+}
+
+/// An SVG picture as a one-page PDF of its own size (vectors, its text as text), for documents
+/// that include PDF but not SVG; `None` when it cannot be read or drawn within the limits.
+pub fn svg_as_pdf(bytes: &[u8]) -> Option<Vec<u8>> {
+    let options = write::svg::usvg::Options { fontdb: svg_fonts(), ..Default::default() };
+    let svg = write::svg::Document::parse(bytes, write::svg::Limits::default(), options).map_err(|e| log::debug!("SVG not converted: {e}")).ok()?;
+    let (w, h) = deckcraft_render::svg_natural_size(bytes)?;
+    // CSS pixels to points.
+    let size = Size::from_wh((w * 0.75) as f32, (h * 0.75) as f32)?;
+    let mut writer = Writer::new(Default::default(), Metadata::default());
+    {
+        let mut page = writer.document_mut().start_page_with(PageSettings::new(size));
+        let mut s = page.surface();
+        let drawn = svg.draw(&mut s, size, write::svg::SvgSettings::default());
+        s.finish();
+        page.finish();
+        drawn.map_err(|e| log::debug!("SVG not drawn as PDF: {e}")).ok()?;
+    }
+    writer.finish().ok()
+}

@@ -23,6 +23,7 @@ use craft::ui::primitives::texture_side;
 use craft::ui::runtime::commands::{CommandState, Commands as _};
 use craft::ui::runtime::env::{Word, with_env};
 use craft::ui::runtime::keys::{Intent, with_window_intents};
+use craft::ui::runtime::windows::WindowHost;
 use craft::ui::runtime::{frame, measure, pointer};
 use craft::ui::style::TypeRole;
 use deckcraft_model::Presentation;
@@ -60,6 +61,12 @@ pub(crate) fn ui(app: &mut SlideApp, ui: &mut Ui, bcx: &mut BodyCx<'_>) {
             PresenterStart::Forced => true,
             PresenterStart::Setting => crate::app::second_display(&ctx),
         };
+    }
+    // With two displays: the show moves to its own, as a window, before it takes the screen.
+    if let Some(displays) = show.displays.as_mut()
+        && displays.move_show(&WindowHost::of(&ctx), ctx.viewport_id(), frame::clock(&ctx))
+    {
+        frame::request_repaint_after(&ctx, super::displays::RETRY_SECS);
     }
     begin_show(&mut show, &doc, now);
     show.observe_visible_frame(now, web_time::Instant::now());
@@ -528,6 +535,12 @@ fn finish(app: &mut SlideApp, mut show: Show, now: f64, keep: bool) {
                 let _ = app.run("transition.timing", json!({"index": i, "after": (secs * 1000.0).round() as u64}));
             }
             app.set_status("Slide timings recorded.");
+        }
+        // A show that moved the main window to another display gives it back its place.
+        if let Some(d) = show.displays.as_ref()
+            && let Some(rect) = d.restore
+        {
+            app.window_restore = Some((rect, d.seen() + super::displays::SETTLE_SECS));
         }
         let last = show.state.slide;
         let _ = app.run("slide.go", json!({"index": last}));

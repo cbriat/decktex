@@ -13,6 +13,7 @@ use serde_json::json;
 
 use crate::{SlideApp, media::MediaHost};
 
+pub(crate) mod displays;
 mod media;
 mod presenter;
 mod render;
@@ -33,6 +34,8 @@ pub struct Show {
     pub(crate) presenter_start: PresenterStart,
     /// Native presenter identity for capture requests while its body is open.
     pub(crate) presenter_viewport: Option<egui::ViewportId>,
+    /// With two displays or more: where the show and Presenter View go, and the moves under way.
+    pub(crate) displays: Option<displays::Displays>,
     remote_images: crate::presenter::DeltaCache,
     /// A control-requested logical time; wall-clock wakeups cannot advance it.
     hold: Option<f64>,
@@ -79,7 +82,7 @@ pub struct Show {
     /// Digits typed for Go to Slide, shown until Enter, Esc, or a short pause.
     goto: String,
     goto_at: f64,
-    started: bool,
+    pub(crate) started: bool,
     show_start: f64,
     /// Elapsed time in presenter view. Pausing it does not pause the show.
     timer: PresenterTimer,
@@ -208,6 +211,7 @@ impl Show {
             next_preview: None,
             presenter_start: if presenter { PresenterStart::Forced } else { PresenterStart::Off },
             presenter_viewport: None,
+            displays: None,
             remote_images: Default::default(),
             hold: None,
             instance: 0,
@@ -769,7 +773,9 @@ impl Show {
 impl Show {
     /// The shell page kind for this show.
     pub(crate) fn page_kind(&self, doc: &Presentation, remote: bool) -> craft::ui::shell::PageKind {
-        if show_fills_screen(self.reading, &doc.show.show_type) && !(self.presenter_start != PresenterStart::Off && remote) {
+        // (A show on its way to its display is a window until it is there: full screen cannot move.)
+        let moving = self.displays.as_ref().is_some_and(displays::Displays::moving);
+        if show_fills_screen(self.reading, &doc.show.show_type) && !(self.presenter_start != PresenterStart::Off && remote) && !moving {
             craft::ui::shell::PageKind::Presentation
         } else {
             craft::ui::shell::PageKind::Window

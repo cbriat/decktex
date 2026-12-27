@@ -848,6 +848,78 @@ fn style_weight(style: &str) -> f32 {
     TABLE.iter().find(|(k, _)| s.contains(k)).map(|(_, w)| *w).unwrap_or(400.0)
 }
 
+/// The family name and bold and italic switches that pick `style` of `family`, as PowerPoint
+/// names a weight: Regular, Bold and their italics keep the family; any other weight joins the
+/// family's name ("Helvetica Neue" Light Italic is "Helvetica Neue Light", italic).
+pub fn family_for_style(family: &str, style: &str) -> (String, bool, bool) {
+    let italic = style_italic(style);
+    let weight: Vec<&str> = style.split_whitespace().filter(|w| !matches!(norm(w).as_str(), "italic" | "oblique")).collect();
+    let weight = weight.join(" ");
+    match norm(&weight).as_str() {
+        "" | "regular" | "normal" | "roman" => (family.to_owned(), false, italic),
+        "bold" => (family.to_owned(), true, italic),
+        _ => (format!("{family} {weight}"), false, italic),
+    }
+}
+
+/// The ways `family` reads as a base family and a weight at its end, the shorter weight first:
+/// "Avenir Next Demi Bold" as ("Avenir Next Demi", "Bold") and ("Avenir Next", "Demi Bold").
+fn weighted_family(family: &str) -> Vec<(String, String)> {
+    let words: Vec<&str> = family.split_whitespace().collect();
+    (1..=3usize.min(words.len().saturating_sub(1)))
+        .filter_map(|n| {
+            let (base, weight) = words.split_at(words.len() - n);
+            let weight = weight.join(" ");
+            is_weight_name(&weight).then(|| (base.join(" "), weight))
+        })
+        .collect()
+}
+
+/// A style's weight and width words without its slant, normalized: "Light Italic" → "light".
+fn weight_part(style: &str) -> String {
+    style.split_whitespace().filter(|w| !matches!(norm(w).as_str(), "italic" | "oblique")).map(norm).collect()
+}
+
+/// Whether `words` name a weight or width, as the end of a family name does ("Light", "Demi
+/// Bold", "Condensed Bold").
+fn is_weight_name(words: &str) -> bool {
+    let mut any = false;
+    for w in words.split_whitespace() {
+        any = true;
+        let known = matches!(
+            norm(w).as_str(),
+            "thin"
+                | "hairline"
+                | "extra"
+                | "ultra"
+                | "semi"
+                | "demi"
+                | "extralight"
+                | "ultralight"
+                | "light"
+                | "book"
+                | "medium"
+                | "semibold"
+                | "demibold"
+                | "bold"
+                | "extrabold"
+                | "ultrabold"
+                | "heavy"
+                | "black"
+                | "condensed"
+                | "narrow"
+                | "compressed"
+                | "extended"
+                | "expanded"
+                | "wide"
+        );
+        if !known {
+            return false;
+        }
+    }
+    any
+}
+
 fn style_italic(style: &str) -> bool {
     let s = norm(style);
     s.contains("italic") || s.contains("oblique") || s == "it"
@@ -1129,9 +1201,27 @@ impl FontDb {
                 loaded.1.insert(key);
             }
         }
-        self.find(family, style).or_else(|| {
-            let (info, _) = self.catalog.resolve(family, base_style(style))?;
-            self.find(&info.family, if style.contains('{') { style } else { &info.style })
+        self.find(family, style)
+            .or_else(|| {
+                let (info, _) = self.catalog.resolve(family, base_style(style))?;
+                self.find(&info.family, if style.contains('{') { style } else { &info.style })
+            })
+            .or_else(|| self.try_weighted_family(family, style))
+    }
+
+    /// A family named with its weight, as PowerPoint names a weight ("Helvetica Neue Light",
+    /// "Avenir Next Demi Bold", "Calibri Light"), for fonts whose faces name only the base family
+    /// and the weight as their style (macOS's Helvetica Neue): the base family's face of that
+    /// weight, italic when `style` is. A bold `style` keeps the named weight, as Windows does
+    /// (the caller makes it bolder).
+    fn try_weighted_family(&self, family: &str, style: &str) -> Option<Arc<FontFace>> {
+        if style.contains('{') {
+            return None;
+        }
+        weighted_family(family).into_iter().find_map(|(base, weight)| {
+            let wanted = if style_italic(style) { format!("{weight} Italic") } else { weight.clone() };
+            // Only a face of that weight: a missing weight is a missing family, as in PowerPoint.
+            self.try_family(&base, &wanted).filter(|f| f.family.eq_ignore_ascii_case(&base) && weight_part(&f.style) == norm(&weight))
         })
     }
 
@@ -1140,7 +1230,10 @@ impl FontDb {
         if self.is_loaded(family) {
             return true;
         }
-        self.catalog.family(family).is_some() || !self.legacy_faces(family).is_empty()
+        self.catalog.family(family).is_some()
+            || !self.legacy_faces(family).is_empty()
+            // A family named with its weight whose base family is installed ("Helvetica Neue Light").
+            || weighted_family(family).iter().any(|(base, weight)| self.styles(base).iter().any(|s| weight_part(s) == norm(weight)))
     }
 
     /// The cataloged faces whose Windows family is `family` ("Segoe UI Semibold"): the catalogue

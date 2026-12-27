@@ -457,7 +457,7 @@ fn report_damage(s: &mut Session, damaged: &Damage) -> Result<()> {
 /// Encode the presentation in `format` (`deckcraft`, `pptx`, `potx`, `ppsx`, `outline`, `txt`, `pdf`, `gif`).
 pub fn save_bytes(doc: &Presentation, format: &str) -> Result<Vec<u8>> {
     match format {
-        f @ ("pptx" | "potx" | "ppsx") => deckcraft_pptx::export_as(doc, f).map_err(|e| EngineError::Other(e.to_string())),
+        f @ ("pptx" | "potx" | "ppsx") => deckcraft_pptx::export_as_with(doc, f, &svg_png).map_err(|e| EngineError::Other(e.to_string())),
         "outline" => Ok(deckcraft_format::slides_to_outline(doc).into_bytes()),
         "txt" => Ok(outline_txt_bytes(&deckcraft_format::slides_to_outline(doc))),
         "rtf" => Ok(deckcraft_format::rtf::slides_to_rtf(doc).into_bytes()),
@@ -592,6 +592,11 @@ pub fn settle_latex(doc: &Presentation) {
 }
 
 /// The presentation as a beamer document (`stem.tex`) and its pictures (`stem-1.png`…).
+/// The PNG an SVG picture is written with in a PowerPoint file, for readers without SVG.
+pub(crate) fn svg_png(svg: &[u8]) -> Option<Vec<u8>> {
+    super::texexport::as_png(svg)
+}
+
 pub fn tex_files(doc: &Presentation, stem: &str) -> Vec<(String, Vec<u8>)> {
     let out = super::texexport::beamer(doc, stem);
     std::iter::once((format!("{stem}.tex"), out.tex.into_bytes())).chain(out.files).collect()

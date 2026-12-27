@@ -178,10 +178,26 @@ fn picture_adjust_from(a: cd_style::PictureAdjust) -> dm_style::PictureAdjust {
     }
 }
 
+std::thread_local! {
+    /// While a presentation is written: the PNG copy each SVG picture is written with (SVG media id
+    /// to PNG media id), as PowerPoint stores an SVG picture: a PNG with the SVG as its extension.
+    static SVG_COPIES: std::cell::RefCell<Vec<(deckcraft_model::MediaId, craft_pptx::MediaId)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Run `f` with `copies` as the PNG copies of the SVG pictures (see [`SVG_COPIES`]).
+pub(crate) fn with_svg_copies<T>(copies: Vec<(deckcraft_model::MediaId, craft_pptx::MediaId)>, f: impl FnOnce() -> T) -> T {
+    SVG_COPIES.with(|c| *c.borrow_mut() = copies);
+    let out = f();
+    SVG_COPIES.with(|c| c.borrow_mut().clear());
+    out
+}
+
 fn picture_fill_to(p: &dm_style::PictureFill) -> cd_style::PictureFill {
+    // An SVG picture is written as its PNG copy with the SVG beside it, when it has a copy.
+    let png = SVG_COPIES.with(|c| c.borrow().iter().find(|(svg, _)| *svg == p.media).map(|(_, png)| *png));
     cd_style::PictureFill {
-        media: media_id_to(p.media),
-        svg: None,
+        media: png.unwrap_or_else(|| media_id_to(p.media)),
+        svg: png.map(|_| media_id_to(p.media)),
         crop: p.crop,
         mode: picture_mode_to(&p.mode),
         alpha: p.alpha,
@@ -193,7 +209,8 @@ fn picture_fill_to(p: &dm_style::PictureFill) -> cd_style::PictureFill {
 
 fn picture_fill_from(p: cd_style::PictureFill) -> dm_style::PictureFill {
     dm_style::PictureFill {
-        media: media_id_from(p.media),
+        // A picture with an SVG version is the SVG (its PNG is the copy for older readers).
+        media: media_id_from(p.svg.unwrap_or(p.media)),
         crop: p.crop,
         mode: picture_mode_from(p.mode),
         alpha: p.alpha,
