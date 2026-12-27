@@ -223,10 +223,41 @@ fn clear(s: &mut Session, p: &Value) -> Result<Value> {
     }
 }
 
-/// Typing beamer's `\pause` makes a pause: `\pause` alone in its paragraph then Enter, or
-/// `\pause` and a space at the start of a paragraph, becomes a pause before that paragraph (the
-/// command's text goes). Call with the typed `text` before inserting a newline (`before`) and after
-/// inserting a space; `true` when it made a pause (and, before, the newline is not to be typed).
+/// A beamer overlay command typed at the start of a paragraph, then a space: `\only<2>`,
+/// `\visible<2->`, `\uncover<…>`, `\onslide<…>` or `\alert<…>`, with the length of its text
+/// (the space included) and what it sets.
+fn typed_command(para_text: &str) -> Option<(usize, Box<dyn FnOnce(&mut Overlay)>)> {
+    let rest = para_text.strip_prefix('\\')?;
+    let name: String = rest.chars().take_while(char::is_ascii_alphabetic).collect();
+    let after = rest.get(name.len()..)?.strip_prefix('<')?;
+    let close = after.find('>')?;
+    let spec = after.get(..close)?.trim().to_owned();
+    if !after.get(close + 1..)?.starts_with(' ') || overlay::check(&spec).is_err() {
+        return None;
+    }
+    // `\`, the name, `<`, the specification, `>` and the space.
+    let len = 1 + name.chars().count() + 1 + after.get(..close)?.chars().count() + 2;
+    let set: Box<dyn FnOnce(&mut Overlay)> = match name.as_str() {
+        "only" => Box::new(move |o| {
+            o.spec = spec;
+            o.only = true;
+        }),
+        "visible" | "uncover" | "onslide" => Box::new(move |o| {
+            o.spec = spec;
+            o.only = false;
+        }),
+        "alert" => Box::new(move |o| o.alert = spec),
+        _ => return None,
+    };
+    Some((len, set))
+}
+
+/// Typing beamer's overlay commands sets a paragraph's overlay. `\pause` alone in its paragraph
+/// then Enter, or `\pause` and a space at the start of a paragraph, becomes a pause before that
+/// paragraph; `\only<2>`, `\visible<2->`, `\uncover<…>`, `\onslide<…>` or `\alert<…>` and a
+/// space at its start, its steps (taking no room while hidden for `\only`) or its alert steps. The
+/// command's text goes. Call with the typed `text` before inserting a newline (`before`) and after
+/// inserting a space; `true` when it set an overlay (and, before, the newline is not to be typed).
 pub(crate) fn typed_pause(s: &mut Session, text: &str, before: bool) -> Result<bool> {
     const PAUSE: &str = "\\pause";
     let Some(t) = s.doc()?.selection.text.clone() else { return Ok(false) };
@@ -241,17 +272,24 @@ pub(crate) fn typed_pause(s: &mut Session, text: &str, before: bool) -> Result<b
         sh.text.as_ref().and_then(|b| b.paragraphs.get(t.caret.0)).map(deckcraft_model::text::Paragraph::text).unwrap_or_default()
     };
     let n = PAUSE.chars().count();
-    let cut = match (before, text) {
+    let (cut, set): (usize, Box<dyn FnOnce(&mut Overlay)>) = match (before, text) {
         // The paragraph is just `\pause`, the caret at its end.
-        (true, "\n") if para_text.trim() == PAUSE && t.caret.1 == para_text.chars().count() => para_text.chars().count(),
+        (true, "\n") if para_text.trim() == PAUSE && t.caret.1 == para_text.chars().count() => {
+            (para_text.chars().count(), Box::new(|o: &mut Overlay| o.pause = true))
+        }
         // `\pause ` typed at the start: the space just went in after it.
-        (false, " ") if para_text.starts_with("\\pause ") && t.caret.1 == n + 1 => n + 1,
+        (false, " ") if para_text.starts_with("\\pause ") && t.caret.1 == n + 1 => (n + 1, Box::new(|o: &mut Overlay| o.pause = true)),
+        // `\only<2> ` and the others: the space just went in after the `>`.
+        (false, " ") => match typed_command(&para_text) {
+            Some((len, set)) if t.caret.1 == len => (len, set),
+            _ => return Ok(false),
+        },
         _ => return Ok(false),
     };
     super::text::edit_text(s, move |body, sel| {
         let at = deckcraft_model::edit::delete(body, (sel.caret.0, 0), (sel.caret.0, cut));
         if let Some(p) = body.paragraphs.get_mut(at.0) {
-            apply(&mut p.overlay, |o| o.pause = true);
+            apply(&mut p.overlay, set);
         }
         sel.anchor = at;
         sel.caret = at;
@@ -363,6 +401,34 @@ mod tests {
         }
         assert_eq!(shown_paragraphs(&s, 0), vec!["one", "two"]);
         assert_eq!(shown_paragraphs(&s, 1), vec!["one", "two", "three"], "the command's text is gone");
+    }
+
+    #[test]
+    fn typing_only_visible_and_alert_sets_the_paragraph_steps() {
+        let typed = |at: usize, command: &str| {
+            let mut s = deck_with_list();
+            s.execute("text.select", &json!({"anchor": [at, 0], "caret": [at, 0]})).unwrap();
+            for c in command.chars() {
+                s.execute("text.insert", &json!({"text": c.to_string()})).unwrap();
+            }
+            let state = s.execute("overlay.state", &json!({})).unwrap();
+            (s, state)
+        };
+        // `\only<2> `: shown from step 2 and taking no room before it; the command's text goes.
+        let (s, state) = typed(1, "\\only<2> ");
+        assert_eq!((state["spec"].as_str(), state["only"].as_bool()), (Some("2"), Some(true)), "{state}");
+        assert_eq!(shown_paragraphs(&s, 0), vec!["one", "three"]);
+        assert!(shown_paragraphs(&s, 1).contains(&"two".to_owned()), "the command's text is gone");
+        // `\visible<2-> ` keeps its room while hidden.
+        let (_, state) = typed(2, "\\visible<2-> ");
+        assert_eq!((state["spec"].as_str(), state["only"].as_bool()), (Some("2-"), Some(false)), "{state}");
+        // `\alert<3> ` sets the alert steps.
+        let (_, state) = typed(0, "\\alert<3> ");
+        assert_eq!(state["alert"], "3");
+        // A specification beamer would refuse stays text.
+        let (s, state) = typed(1, "\\only<x> ");
+        assert!(state["spec"].as_str().is_none_or(str::is_empty));
+        assert!(shown_paragraphs(&s, 0).iter().any(|p| p.starts_with("\\only<x> ")));
     }
 
     #[test]
