@@ -188,7 +188,7 @@ pub(crate) fn bar() -> MenuBar {
         Menu::new(t("Window"), vec![item("view.newWindow", "New Window")]).role(MenuRole::Window),
         Menu::new(t("Help"), vec![item("app.palette", "Search Commands…")]).role(MenuRole::Help),
         // The items the Mac layout moves to the DeckCraft menu.
-        Menu::new(t("DeckCraft"), vec![item("app.about", "About DeckCraft"), item("app.preferences", "Settings…")]).role(MenuRole::App),
+        Menu::new(t("DeckTeX"), vec![item("app.about", "About DeckTeX"), item("app.preferences", "Settings…")]).role(MenuRole::App),
     ]);
     bar.tag_item(&CommandRef::from("app.about"), ItemRole::About);
     bar.tag_item(&CommandRef::from("app.preferences"), ItemRole::Settings);
@@ -200,7 +200,7 @@ pub(crate) fn install(ctx: &egui::Context) -> Option<craft::menu::NativeMenu> {
     if !cfg!(target_os = "macos") {
         return None;
     }
-    let layout = craft::menu::mac_layout(&bar(), &craft::menu::LayoutOptions::new("DeckCraft"));
+    let layout = craft::menu::mac_layout(&bar(), &craft::menu::LayoutOptions::new("DeckTeX"));
     craft::menu::mac::install(ctx, &layout.bar)
 }
 

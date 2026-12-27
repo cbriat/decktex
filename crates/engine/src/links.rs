@@ -1,8 +1,9 @@
-//! Community and project links (shown in Help, About, the CLI and MCP).
+//! Project links (shown in Help, About, the CLI and MCP): DeckTeX's own, and DeckCraft's, the
+//! project DeckTeX is based on.
 
-pub const DISCORD: &str = "https://discord.gg/artcraft";
-pub const WEBSITE: &str = "https://getartcraft.com/";
-pub const APPS: &str = "https://getartcraft.com/apps";
-pub const APP_PAGE: &str = "https://getartcraft.com/apps/deckcraft";
-pub const GITHUB: &str = "https://github.com/storytold/deckcraft";
-pub const ISSUES: &str = "https://github.com/storytold/deckcraft/issues";
+/// DeckTeX's source, and its page (the README).
+pub const GITHUB: &str = "https://github.com/cbriat/deckcraft";
+pub const APP_PAGE: &str = GITHUB;
+pub const ISSUES: &str = "https://github.com/cbriat/deckcraft/issues";
+/// DeckCraft by the ArtCraft team, which DeckTeX is based on.
+pub const UPSTREAM: &str = "https://github.com/storytold/deckcraft";

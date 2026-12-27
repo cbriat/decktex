@@ -7,9 +7,9 @@
   <key>CFBundleDevelopmentRegion</key>
   <string>en</string>
   <key>CFBundleDisplayName</key>
-  <string>DeckCraft</string>
+  <string>DeckTeX</string>
   <key>CFBundleName</key>
-  <string>DeckCraft</string>
+  <string>DeckTeX</string>
   <key>CFBundleExecutable</key>
   <string>DeckCraft</string>
   <key>CFBundleIdentifier</key>
@@ -43,7 +43,7 @@
   <key>NSRequiresAquaSystemAppearance</key>
   <false/>
   <key>NSHumanReadableCopyright</key>
-  <string>Copyright © the DeckCraft authors. MIT OR Apache-2.0.</string>
+  <string>Copyright © 2026 Corentin Briat (DeckTeX changes) and the DeckCraft authors. MIT OR Apache-2.0.</string>
 
   <!-- The documents DeckCraft opens, so Finder's Open With and "Change All" can offer it (the
        Apple events arrive through apps/deckcraft/src/apple_events.rs). PowerPoint stays the

@@ -161,13 +161,12 @@ impl Server {
                 Ok(json!({
                     "protocolVersion": version,
                     "capabilities": {"tools": {}, "resources": {}},
-                    "serverInfo": {"name": "deckcraft", "title": "DeckCraft", "version": env!("CARGO_PKG_VERSION"), "websiteUrl": deckcraft_engine::links::APP_PAGE},
+                    "serverInfo": {"name": "deckcraft", "title": "DeckTeX", "version": env!("CARGO_PKG_VERSION"), "websiteUrl": deckcraft_engine::links::APP_PAGE},
                     "instructions": format!(
-                        "{INSTRUCTIONS} Backend: {}. Community: {} (Discord), {} (app page), {} (source). The `app.links` command returns these links.",
+                        "{INSTRUCTIONS} Backend: {}. Source: {} (DeckTeX, based on DeckCraft by the ArtCraft team: {}). The `app.links` command returns these links.",
                         self.backend.describe(),
-                        deckcraft_engine::links::DISCORD,
-                        deckcraft_engine::links::APP_PAGE,
-                        deckcraft_engine::links::GITHUB
+                        deckcraft_engine::links::GITHUB,
+                        deckcraft_engine::links::UPSTREAM
                     ),
                 }))
             }

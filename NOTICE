@@ -1,11 +1,18 @@
+DeckTeX
+Copyright (c) 2026 Corentin Briat, for the changes DeckTeX makes to DeckCraft.
+
+DeckTeX is a modified version of DeckCraft (https://github.com/storytold/deckcraft), version
+0.21.0 and later changes merged from it. The files DeckTeX changes are those its git history shows
+changed since DeckCraft v0.21.0. DeckTeX is not made, sponsored or endorsed by the ArtCraft Team.
+
 DeckCraft
 Copyright (c) 2026 ArtCraft Team and the DeckCraft contributors.
 Licensed under the MIT License or the Apache License, Version 2.0, at your option
-(LICENSE-MIT, LICENSE-APACHE).
+(LICENSE-MIT, LICENSE-APACHE). DeckTeX is licensed the same way.
 
-The ArtCraft name, wordmark and logos in docs/brand/ are trademarks of the ArtCraft Team. They are
-not open source and are not covered by the license above; their terms are in
-docs/brand/LICENSE-brand.txt.
+The ArtCraft name, wordmark and logos are trademarks of the ArtCraft Team. They are not open
+source and are not covered by the license above; their terms are in docs/brand/LICENSE-brand.txt.
+DeckTeX, a modified version, does not include or use them.
 
 Third-party material
 

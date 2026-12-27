@@ -1,7 +1,7 @@
 //! A presentation as a beamer document: one frame a slide, each shape placed where it is on the
 //! slide (textpos), its text with its size, weight, slant, colour, alignment and lists, equations
 //! as LaTeX (numbered ones in `equation` with their `\label`), references as `\ref`/`\eqref`,
-//! overlays as `\pause`, `\onslide<…>`, `\only<…>`, `\alert<…>` and `\item<…>`, pictures as
+//! overlays and animations as the steps the show plays (`\onslide<…>`, `\only<…>`, `\alert<…>`), pictures as
 //! `\includegraphics` of files written beside the document, speaker notes as `\note`. The
 //! backgrounds and the master and layout graphics behind the slides are one macro a layout
 //! (`\dcbackdropA`…), called at the top of each frame; the deck's typefaces are set with fontspec
@@ -14,7 +14,7 @@
 use std::cell::RefCell;
 use std::fmt::Write as _;
 
-use deckcraft_model::overlay::{OverlayPlan, Range};
+use deckcraft_model::overlay::{OverlayPlan, Planned, Range};
 use deckcraft_model::resolve::{self, Ctx};
 use deckcraft_model::text::{Align, Bullet, Paragraph, RunKind, TextBody};
 use deckcraft_model::{Presentation, Shape, ShapeKind, Slide};
@@ -135,6 +135,77 @@ impl Writer<'_> {
     }
 }
 
+/// The steps of slide `i` as beamer writes them: for each shape and paragraph that does not show
+/// on every step, the steps it shows on; what shows in the alert colour; paragraphs that take no
+/// room while hidden. Read from the slide show's own timeline, so overlays (`\pause`, steps) and
+/// animations (on click, with or after the previous one, paragraph by paragraph, exits) give the
+/// steps the show plays, the PDF's page per step included. Step `k` of the show is beamer's `k+1`.
+fn steps_plan(doc: &Presentation, i: usize) -> OverlayPlan {
+    let n = deckcraft_render::show_steps(doc, i);
+    let states: Vec<_> = (0..=n).map(|k| deckcraft_render::step_states(doc, i, k)).collect();
+    let mut plan = OverlayPlan { steps: n as u32 + 1, ..OverlayPlan::default() };
+    let Some(slide) = doc.slides.get(i) else { return plan };
+    // A group's children are written one by one: each shows where its group shows too.
+    fn walk(shapes: &[Shape], shown: &[bool], states: &[impl Fn(deckcraft_model::ShapeId) -> deckcraft_render::ShapeState], plan: &mut OverlayPlan) {
+        for shape in shapes {
+            let st: Vec<_> = states.iter().map(|f| f(shape.id)).collect();
+            let vis: Vec<bool> = st.iter().zip(shown).map(|(s, up)| s.visible && *up).collect();
+            if vis.iter().any(|v| !v) {
+                plan.items.push(Planned { shape: shape.id, paragraph: None, ranges: step_ranges(&vis) });
+            }
+            let ink: Vec<bool> = st.iter().map(|s| s.ink.is_some()).collect();
+            if ink.iter().any(|v| *v) {
+                plan.alerts.push(Planned { shape: shape.id, paragraph: None, ranges: step_ranges(&ink) });
+            }
+            let paras: std::collections::BTreeSet<usize> = st.iter().flat_map(|s| s.paras.iter().map(|(p, _)| *p)).collect();
+            for p in paras {
+                let para = |s: &deckcraft_render::ShapeState| s.paras.iter().find(|(q, _)| *q == p).map(|(_, ps)| *ps).unwrap_or_default();
+                let ps: Vec<_> = st.iter().map(para).collect();
+                let vis: Vec<bool> = ps.iter().map(|s| s.visible && !s.collapse).collect();
+                if vis.iter().any(|v| !v) {
+                    plan.items.push(Planned { shape: shape.id, paragraph: Some(p), ranges: step_ranges(&vis) });
+                }
+                let ink: Vec<bool> = ps.iter().map(|s| s.ink.is_some()).collect();
+                if ink.iter().any(|v| *v) {
+                    plan.alerts.push(Planned { shape: shape.id, paragraph: Some(p), ranges: step_ranges(&ink) });
+                }
+                if ps.iter().any(|s| s.collapse) {
+                    plan.collapsing.push((shape.id, p));
+                }
+            }
+            if let ShapeKind::Group { children, .. } = &shape.kind {
+                walk(children, &vis, states, plan);
+            }
+        }
+    }
+    walk(&slide.shapes, &vec![true; states.len()], &states, &mut plan);
+    plan
+}
+
+/// The steps a shape shows on (`on[k]`: after `k` clicks) as beamer's ranges, from 1; one that
+/// never shows gets step 0, which beamer never shows.
+fn step_ranges(on: &[bool]) -> Vec<Range> {
+    let mut out = Vec::new();
+    let mut start = None;
+    for (k, v) in on.iter().enumerate() {
+        match (v, start) {
+            (true, None) => start = Some(k as u32 + 1),
+            (false, Some(from)) => {
+                out.push(Range { from, to: Some(k as u32) });
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    if let Some(from) = start {
+        out.push(Range { from, to: None });
+    }
+    if out.is_empty() {
+        out.push(Range { from: 0, to: Some(0) });
+    }
+    out
+}
+
 /// `i` as letters for a macro name: A…Z, AA, AB…
 fn letters(i: usize) -> String {
     let mut i = i;
@@ -252,9 +323,19 @@ pub fn beamer(doc: &Presentation, stem: &str) -> TexExport {
         frames.push_str("\\begin{frame}[plain]\n");
         out.slide = i;
         // The steps the slide show plays, written out (a `\pause` before a placed block would not
-        // cover it): beamer counts them the same way.
-        out.plan = deckcraft_model::overlay::plan(slide);
+        // cover it): its overlays and its animations, as the show plays them.
+        out.plan = steps_plan(doc, i);
+        if !slide.animations.is_empty() {
+            frames.push_str(
+                "% Its animations are written as steps: what shows after each click (effects, durations and delays\n% have no beamer counterpart).\n",
+            );
+        }
         frame(&mut frames, &mut out, &mut backdrops, slide);
+        // Beamer makes as many steps as its specifications name; a last step where something only
+        // leaves names none, so the slide's step count is named once.
+        if out.plan.steps > 1 {
+            let _ = writeln!(frames, "\\only<{}>{{}}% the slide's last step", out.plan.steps);
+        }
         let speaker = slide.notes.paragraphs.iter().map(Paragraph::text).collect::<Vec<_>>().join("\n").trim().to_owned();
         if !speaker.is_empty() {
             let _ = writeln!(frames, "\\note{{{}}}", escape(&speaker).replace('\n', "\\par "));
@@ -753,7 +834,8 @@ mod tests {
         let steps = tex.find("\\onslide<2->{").expect("steps from the pause");
         assert!(steps < tex.find("Second").unwrap() && steps > tex.find("foremost").unwrap());
         assert!(tex.contains("% \\pause"));
-        assert!(tex.contains("\\alert<3>{"));
+        // From step 3, the slide's last: `3` and `3-` are the same.
+        assert!(tex.contains("\\alert<3>{") || tex.contains("\\alert<3->{"));
         assert!(tex.contains("\\begin{textblock*}"));
     }
 
@@ -839,5 +921,25 @@ mod tests {
         // The LaTeX export includes it as a PDF of the drawing.
         let files = crate::cmd::file::tex_files(doc, "deck");
         assert!(files.iter().any(|(name, bytes)| name.ends_with(".pdf") && bytes.starts_with(b"%PDF")));
+    }
+
+    #[test]
+    fn animations_become_the_steps_the_show_plays() {
+        let mut s = Session::with_new();
+        s.execute("insert.textBox", &json!({"rect": [60, 120, 500, 200]})).unwrap();
+        s.execute("text.insert", &json!({"text": "One\nTwo"})).unwrap();
+        s.execute("animation.add", &json!({"effect": "fade", "start": "onClick"})).unwrap();
+        s.execute("animation.options", &json!({"textBuild": "byParagraph"})).unwrap();
+        s.execute("shape.insert", &json!({"preset": "rect", "rect": [620, 140, 200, 120]})).unwrap();
+        s.execute("animation.add", &json!({"effect": "fly", "start": "withPrevious"})).unwrap();
+        s.execute("shape.insert", &json!({"preset": "ellipse", "rect": [620, 300, 200, 120]})).unwrap();
+        s.execute("animation.add", &json!({"effect": "fadeOut", "class": "exit", "start": "onClick"})).unwrap();
+        let tex = beamer(&s.doc().unwrap().doc, "deck").tex;
+        // A paragraph a click; the shape that starts with the second paragraph shows with it.
+        let one = tex.find("\\onslide<2->{{\\fontsize{18}{21.6}\\selectfont One").expect("first paragraph on click 1");
+        assert!(tex[one..].contains("\\onslide<3->{{\\fontsize{18}{21.6}\\selectfont Two"));
+        assert_eq!(tex.matches("\\onslide<3->{").count(), 2, "with the previous effect: the same step");
+        // The exit leaves on the last click, a step that only it names.
+        assert!(tex.contains("\\onslide<1-3>{") && tex.contains("\\only<4>{}"));
     }
 }

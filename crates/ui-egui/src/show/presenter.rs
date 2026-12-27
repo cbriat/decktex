@@ -136,7 +136,7 @@ pub(super) fn presenter_pass(ui: &mut Ui, app: &mut crate::SlideApp, show: &mut 
                 swappable: show.displays.is_some(),
                 slides: super::GridSource::Deck { doc, thumbs: &thumbs, source: &source },
             };
-            ViewportWindow::new(Word::plain("Presenter View — DeckCraft"))
+            ViewportWindow::new(Word::plain("Presenter View — DeckTeX"))
                 .kind(ViewportWindowKind::App)
                 // The view lays itself out over the window's room: the pictures, notes and slide grid fit it, and the
                 // notes and the grid scroll themselves.
