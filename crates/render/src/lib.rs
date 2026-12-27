@@ -62,6 +62,7 @@ pub use transition::{SlideParts, composite_transition, render_transition};
 
 mod geometry;
 mod latex;
+pub use latex::render_tex;
 mod opts;
 mod raster;
 mod renderer;

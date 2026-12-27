@@ -279,7 +279,7 @@ pub fn equation_specs() -> Vec<CommandSpec> {
             "Equation",
             ["Insert", "Symbols"],
             Some("Alt+="),
-            "{latex?: string (LaTeX, without $), display?: bool (on a line of its own, centred)} → {id, para, ch}; at the caret of the text being edited, else in a new text box",
+            "{latex?: string (LaTeX, without $), display?: bool (on a line of its own, centred), edit?: bool (open the editor; default when latex is empty), caret?: number (the editor's caret, a character index in latex)} → {id, para, ch}; at the caret of the text being edited, else in a new text box",
             has_slide,
             insert_equation
         ),
@@ -391,8 +391,13 @@ fn insert_equation(s: &mut Session, p: &Value) -> Result<Value> {
         t.caret = c;
         at
     })?;
-    if str_param(p, "latex").is_none_or(|l| l.trim().is_empty()) {
-        s.ui_requests.push(crate::UiRequest::Dialog { id: "equation".into(), params: json!({"id": shape, "para": at.0, "ch": at.1}) });
+    let edit = p.get("edit").and_then(Value::as_bool).unwrap_or_else(|| str_param(p, "latex").is_none_or(|l| l.trim().is_empty()));
+    if edit {
+        let mut params = json!({"id": shape, "para": at.0, "ch": at.1});
+        if let Some(caret) = p.get("caret").and_then(Value::as_u64) {
+            params["caret"] = json!(caret);
+        }
+        s.ui_requests.push(crate::UiRequest::Dialog { id: "equation".into(), params });
     }
     Ok(json!({"id": shape, "para": at.0, "ch": at.1}))
 }

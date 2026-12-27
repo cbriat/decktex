@@ -245,8 +245,14 @@ impl EqLookup {
 /// time queues it; [`generation`] changes when it arrives).
 pub fn equation(preamble: &str, latex: &str, size_pt: f64, display: bool) -> EqLookup {
     // (`preamble`: see [`equation_preamble`].) Labels and \nonumber are not drawn.
-    service::equation(preamble, &numbers::strip_numbering(latex), size_pt, display)
+    let latex = numbers::strip_numbering(latex);
+    // An empty equation is a small empty frame: something to see and to double-click.
+    let latex = if latex.trim().is_empty() { EMPTY_EQUATION.to_owned() } else { latex };
+    service::equation(preamble, &latex, size_pt, display)
 }
+
+/// What an equation with no LaTeX shows (plain LaTeX, so any preamble typesets it).
+const EMPTY_EQUATION: &str = "\\fbox{\\phantom{x}}";
 
 /// Changes whenever new results arrive.
 pub fn generation() -> u64 {

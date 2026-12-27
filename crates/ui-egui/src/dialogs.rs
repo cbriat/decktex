@@ -27,7 +27,7 @@ mod font;
 mod grid_options;
 mod header_footer;
 mod hyperlink;
-mod insert_forms;
+pub(crate) mod insert_forms;
 mod language;
 mod paragraph;
 mod photo_album;
@@ -100,6 +100,10 @@ pub(crate) struct DialogState {
     /// The agent settings restored when Preferences closes with Cancel.
     #[cfg(not(target_arch = "wasm32"))]
     pub agents_opening: Option<craft::automation::agents::AgentSettings>,
+    /// The equation editor is open: the Equation tab inserts into it.
+    pub equation_open: bool,
+    /// The tab shown before the equation editor opened, shown again when it closes.
+    pub equation_return_tab: Option<String>,
 }
 
 /// An opener's dialog key and seed parameters.
@@ -314,6 +318,18 @@ pub(crate) fn pump(app: &mut SlideApp, ctx: &Context) {
             if let Err(error) = open_now(app, ctx, host, &request.id, &request.params) {
                 app.set_status(error);
             }
+        }
+        let editing = host.open_dialogs().iter().any(|open| open.key.as_deref() == Some("equation"));
+        if editing != app.dialogs.equation_open {
+            // The editor brings the Equation tab forward, and its closing the tab that was there.
+            if editing {
+                app.dialogs.equation_return_tab = Some(std::mem::replace(&mut app.ui.tab, crate::ribbon::EQUATION_TAB.into()));
+            } else if let Some(back) = app.dialogs.equation_return_tab.take()
+                && app.ui.tab == crate::ribbon::EQUATION_TAB
+            {
+                app.ui.tab = back;
+            }
+            app.dialogs.equation_open = editing;
         }
         for open in host.open_dialogs() {
             let Some(spec) = open.key.as_deref().and_then(form) else { continue };

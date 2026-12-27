@@ -176,6 +176,75 @@ pub(crate) mod equation {
 
     const SETTLE: Duration = Duration::from_millis(400);
     static TYPED: Mutex<Option<(String, bool, bool, Instant)>> = Mutex::new(None);
+    /// Templates from the Equation tab waiting to go in at the field's caret.
+    static INSERTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    /// Where the field's caret starts (a character index), taken by its first pass.
+    static START: Mutex<Option<usize>> = Mutex::new(None);
+
+    /// The LaTeX field's widget id, as its last pass reported it.
+    static FIELD: Mutex<Option<egui::Id>> = Mutex::new(None);
+
+    /// Puts `template` (`#` marking its empty places) at the open editor's caret.
+    pub(crate) fn insert(ctx: &Context, template: &str) {
+        if let Ok(mut q) = INSERTS.lock() {
+            q.push(template.to_owned());
+        }
+        ctx.request_repaint();
+    }
+
+    /// The LaTeX field: a text box whose caret the Equation tab inserts at.
+    fn latex_field(ui: &mut egui::Ui, fields: &mut DialogFields) -> egui::Response {
+        use craft::ui::contract::{Bind, Props as _, Show as _, Sizing};
+        use egui::text::{CCursor, CCursorRange};
+        let ctx = ui.ctx().clone();
+        let mut text = fields.text("latex").unwrap_or_default().to_owned();
+        let mut focus = false;
+        let field = FIELD.lock().ok().and_then(|f| *f);
+        let start = START.lock().ok().and_then(|mut s| s.take());
+        let inserts = INSERTS.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default();
+        if let Some(id) = field {
+            let mut state = egui::text_edit::TextEditState::load(&ctx, id).unwrap_or_default();
+            if let Some(at) = start {
+                state.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(at.min(text.chars().count())))));
+                focus = true;
+            }
+            for template in &inserts {
+                let end = text.chars().count();
+                let (a, b) = state.cursor.char_range().map_or((end, end), |r| (r.primary.index.into(), r.secondary.index.into()));
+                let (spliced, caret) = crate::ribbon::equation_splice(&text, a, b, template);
+                text = spliced;
+                state.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(caret))));
+                focus = true;
+            }
+            if focus {
+                state.store(&ctx, id);
+            }
+        } else if let Ok(mut s) = START.lock() {
+            // The field's id is known from its first pass: place the caret then.
+            *s = start;
+            if let Ok(mut q) = INSERTS.lock() {
+                q.extend(inserts);
+            }
+            ctx.request_repaint();
+        }
+        let shown = craft::ui::text::TextField::new(tl!("LaTeX"), Bind::bound(&mut text))
+            .lines(4)
+            .mono()
+            .placeholder(tl!("LaTeX"))
+            .sizing(Sizing::FillWidth)
+            .show(ui);
+        let response = shown.response;
+        if let Ok(mut f) = FIELD.lock() {
+            *f = Some(response.id);
+        }
+        if focus {
+            response.request_focus();
+        }
+        if fields.text("latex") != Some(text.as_str()) {
+            fields.set("latex", text);
+        }
+        response
+    }
 
     /// (shape, paragraph, character) of the equation the editor is for.
     fn place(fields: &DialogFields) -> Option<(u32, usize, usize)> {
@@ -225,7 +294,17 @@ pub(crate) mod equation {
                 })
             })
             .unwrap_or_default();
-        fields.set("latex", latex);
+        let start = params.get("caret").and_then(Value::as_u64).map_or(latex.chars().count(), |c| c as usize);
+        if let Ok(mut s) = START.lock() {
+            *s = Some(start);
+        }
+        if let Ok(mut q) = INSERTS.lock() {
+            q.clear();
+        }
+        if let Ok(mut f) = FIELD.lock() {
+            *f = None;
+        }
+        fields.set("latex", latex.clone());
         fields.set("display", display);
         fields.set("numbered", numbered);
         if let Ok(mut t) = TYPED.lock() {
@@ -259,7 +338,7 @@ pub(crate) mod equation {
             fields,
             vec![
                 Param::read_only_text("note", "", tl!("LaTeX, without dollars: \\frac{a}{b}, x^2, \\int_0^1 f(t)\\,dt.")).full_width(),
-                Param::new("latex", tl!("LaTeX"), ParamKind::text("")).multiline(4).hint(tl!("LaTeX")).full_width(),
+                Param::custom("latex", tl!("LaTeX"), |ui, fields, _| latex_field(ui, fields)).opens_with(latex).full_width(),
                 Param::new("display", tl!("Display (own line)"), ParamKind::bool(false)),
                 Param::new("numbered", tl!("Numbered (display only)"), ParamKind::bool(false)),
                 Param::read_only_text(

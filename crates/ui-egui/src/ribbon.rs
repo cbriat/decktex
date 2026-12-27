@@ -19,6 +19,7 @@ mod chart;
 mod design;
 pub(crate) mod diagram_thumbs;
 mod draw;
+mod equation;
 pub(crate) mod fonts;
 mod galleries;
 mod home;
@@ -42,6 +43,8 @@ use chart::chart_design;
 use design::design;
 pub use design::paint_theme_tile;
 use draw::draw;
+use equation::equation;
+pub(crate) use equation::splice as equation_splice;
 pub use galleries::{cref_param, preset_outline};
 pub(crate) use galleries::{diagram_layout_selection, diagram_layout_tiles};
 use home::home;
@@ -93,8 +96,15 @@ fn contextual(app: &SlideApp) -> Vec<&'static str> {
     if shapes.iter().any(|s| matches!(s.kind, ShapeKind::Media(_))) {
         v.push("Playback");
     }
+    // Symbols and structures for the equation being edited, or for a new one at the caret.
+    if app.dialogs.equation_open || st.selection.text.is_some() {
+        v.push(EQUATION_TAB);
+    }
     v
 }
+
+/// The Equation tab's saved key.
+pub(crate) const EQUATION_TAB: &str = "Equation";
 
 // This is an existing saved/control-channel key, not the displayed label.
 const DIAGRAM_TAB_ID: &str = "SmartArt Design";
@@ -222,6 +232,7 @@ pub fn show(app: &mut SlideApp, ui: &mut Ui) {
             TabKey::Tab("Chart Design") => chart_design(app, row),
             TabKey::Tab(DIAGRAM_TAB_ID) => smartart_design(app, row),
             TabKey::Tab("Playback") => playback(app, row),
+            TabKey::Tab(EQUATION_TAB) => equation(app, row),
             TabKey::Tab("Slide Master") => slide_master(app, row),
             TabKey::Tab("Handout Master") => handout_master(app, row),
             TabKey::Tab("Notes Master") => notes_master(app, row),
@@ -351,3 +362,5 @@ mod feature_name_tests {
         assert_eq!(h.state().ui.tab, saved, "display words must not replace the saved key");
     }
 }
+#[cfg(test)]
+mod equation_tests;

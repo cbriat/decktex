@@ -111,3 +111,17 @@ pub(crate) fn draw_equations(
         }
     }
 }
+
+/// TeX's box alone on a transparent canvas, `scale` pixels per point with `pad` points around it,
+/// its black drawn in `ink` (gallery previews of equations). `None` for an empty box.
+pub fn render_tex(tex: &deckcraft_tex::TexBox, scale: f64, pad: f64, ink: [u8; 4]) -> Option<crate::Image> {
+    let w = ((tex.width + 2.0 * pad) * scale).ceil();
+    let h = ((tex.height + tex.depth + 2.0 * pad) * scale).ceil();
+    if !(w.is_finite() && h.is_finite() && w >= 1.0 && h >= 1.0) || w > 4096.0 || h > 4096.0 {
+        return None;
+    }
+    let (w, h) = (w as u16, h as u16);
+    let mut ctx = RenderContext::new_with(w, h, vello_cpu::RenderSettings { num_threads: 0, ..Default::default() });
+    draw_tex(&mut ctx, tex, Affine::scale(scale) * Affine::translate((pad, pad)), Some(ink), 1.0);
+    crate::renderer::RENDERER.with(|r| Some(r.borrow_mut().finish(ctx, w, h)))
+}
