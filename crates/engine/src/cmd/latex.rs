@@ -288,7 +288,7 @@ pub fn equation_specs() -> Vec<CommandSpec> {
             "Edit Equation",
             [],
             None,
-            "{id: shape id, para, ch: the equation's paragraph and character, latex?: string, display?: bool}",
+            "{id: shape id, para, ch: the equation's paragraph and character, latex?: string, display?: bool, numbered?: bool (a displayed equation's number; \\label{…} in the LaTeX numbers it too)}",
             has_slide,
             set_equation
         ),
@@ -297,16 +297,41 @@ pub fn equation_specs() -> Vec<CommandSpec> {
             "Equation",
             [],
             None,
-            "{id, para, ch} → {latex, display, state: typeset|pending|failed, messages}",
+            "{id, para, ch} → {latex, display, numbered, number, sans, state: typeset|pending|failed, messages}",
             has_slide,
             get_equation
+        ),
+        cmd!(
+            "text.convertMath",
+            "Convert Imported Equations to LaTeX",
+            ["Insert", "LaTeX"],
+            None,
+            "{all?: bool (every slide; default: the selected shapes, else every slide)} → {converted, failed}: Office equations (OMML) read from PowerPoint or Word files become LaTeX equations",
+            has_slide,
+            convert_math
         ),
         cmd!(noundo "text.editEquation", "Edit Equation…", [], None, "{id, para, ch} (opens the equation editor)", has_slide, edit_equation),
     ]
 }
 
 fn equation_run(latex: &str, display: bool, props: deckcraft_model::RunProps) -> Run {
-    Run { text: latex.to_owned(), props, kind: RunKind::Equation { latex: latex.to_owned(), display } }
+    Run { text: latex.to_owned(), props, kind: RunKind::Equation { latex: latex.to_owned(), display, numbered: false } }
+}
+
+/// The run of the equation, LaTeX or imported, at (`para`, `ch`) of `body`.
+fn equation_or_math_at(body: &mut TextBody, para: usize, ch: usize) -> Option<&mut Run> {
+    let p = body.paragraphs.get_mut(para)?;
+    let mut at = 0;
+    for r in &mut p.runs {
+        if at == ch && matches!(r.kind, RunKind::Equation { .. } | RunKind::Math { .. }) {
+            return Some(r);
+        }
+        at += r.char_len();
+        if at > ch {
+            return None;
+        }
+    }
+    None
 }
 
 /// The run of the equation at (`para`, `ch`) of `body`.
@@ -392,16 +417,20 @@ fn set_equation(s: &mut Session, p: &Value) -> Result<Value> {
     let (id, para, ch) = location(p, cmd)?;
     let latex = str_param(p, "latex").map(|l| l.trim().trim_matches('$').to_owned());
     let display = p.get("display").and_then(Value::as_bool);
+    let numbered = p.get("numbered").and_then(Value::as_bool);
     edit_shapes(s, &json!({"ids": [id]}), cmd, |sh| {
         let body = sh.text.as_mut().ok_or_else(|| bad(cmd, "the shape has no text"))?;
         let run = equation_at(body, para, ch).ok_or_else(|| bad(cmd, "no equation there"))?;
-        if let RunKind::Equation { latex: l, display: d } = &mut run.kind {
+        if let RunKind::Equation { latex: l, display: d, numbered: n } = &mut run.kind {
             if let Some(new) = &latex {
                 l.clone_from(new);
                 run.text.clone_from(new);
             }
             if let Some(v) = display {
                 *d = v;
+            }
+            if let Some(v) = numbered {
+                *n = v;
             }
         }
         if let (Some(v), Some(par)) = (display, body.paragraphs.get_mut(para)) {
@@ -419,7 +448,7 @@ fn get_equation(s: &mut Session, p: &Value) -> Result<Value> {
     let sh = deckcraft_model::find_shape(&slide.shapes, id).ok_or_else(|| bad(cmd, "no such shape"))?;
     let mut body = sh.text.clone().ok_or_else(|| bad(cmd, "the shape has no text"))?;
     let run = equation_at(&mut body, para, ch).ok_or_else(|| bad(cmd, "no equation there"))?.clone();
-    let RunKind::Equation { latex, display } = &run.kind else { return Err(bad(cmd, "no equation there")) };
+    let RunKind::Equation { latex, display, numbered } = &run.kind else { return Err(bad(cmd, "no equation there")) };
     // Typeset as the layout typesets it: at the run's resolved size, with the preamble of its font.
     let ctx = deckcraft_model::resolve::Ctx::for_slide(doc, slide).ok_or_else(|| bad(cmd, "the slide has no master"))?;
     let rp = body.paragraphs.get(para).map(|par| deckcraft_model::resolve::run(&ctx, sh, par, &run.props)).unwrap_or_default();
@@ -437,7 +466,9 @@ fn get_equation(s: &mut Session, p: &Value) -> Result<Value> {
         deckcraft_tex::EqLookup::Failed(_) => "failed",
     };
     let messages: Vec<Value> = found.messages().iter().map(|m| json!({"error": m.error, "text": m.text})).collect();
-    let mut out = json!({"latex": latex, "display": display, "sans": sans, "state": state, "messages": messages});
+    let number = deckcraft_tex::numbers::equation_numbers(doc).by_place.get(&(id.0, para, ch)).copied();
+    let mut out =
+        json!({"latex": latex, "display": display, "numbered": numbered, "number": number, "sans": sans, "state": state, "messages": messages});
     if let Some(t) = found.tex() {
         out["width"] = json!(t.width);
         out["height"] = json!(t.height);
@@ -446,8 +477,76 @@ fn get_equation(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(out)
 }
 
+/// An imported equation's run made a LaTeX equation. `false` when its OMML cannot be read.
+fn convert_run(run: &mut Run) -> bool {
+    let RunKind::Math { omml } = &run.kind else { return false };
+    let Some((latex, display)) = deckcraft_text::omml_to_latex(omml) else { return false };
+    run.text.clone_from(&latex);
+    run.kind = RunKind::Equation { latex, display, numbered: false };
+    true
+}
+
+/// Convert the imported equations of `body`: (converted, failed).
+fn convert_body(body: &mut TextBody) -> (usize, usize) {
+    let (mut ok, mut failed) = (0, 0);
+    for p in &mut body.paragraphs {
+        for r in &mut p.runs {
+            if matches!(r.kind, RunKind::Math { .. }) {
+                if convert_run(r) { ok += 1 } else { failed += 1 }
+            }
+        }
+    }
+    (ok, failed)
+}
+
+fn has_math(sh: &Shape) -> bool {
+    sh.text.as_ref().is_some_and(|b| b.paragraphs.iter().any(|p| p.runs.iter().any(|r| matches!(r.kind, RunKind::Math { .. }))))
+}
+
+fn convert_math(s: &mut Session, p: &Value) -> Result<Value> {
+    let selected: Vec<deckcraft_model::ShapeId> = s.active().map(|d| d.selection.shapes.clone()).unwrap_or_default();
+    let all = p.get("all").and_then(Value::as_bool).unwrap_or(selected.is_empty());
+    s.edit(|doc, _| {
+        let (mut ok, mut failed) = (0, 0);
+        for slide in &mut doc.slides {
+            let mut ids = Vec::new();
+            deckcraft_model::walk(&slide.shapes, &mut |sh, _| {
+                if has_math(sh) && (all || selected.contains(&sh.id)) {
+                    ids.push(sh.id);
+                }
+            });
+            if ids.is_empty() {
+                continue;
+            }
+            let slide = std::sync::Arc::make_mut(slide);
+            for id in ids {
+                if let Some(body) = deckcraft_model::find_shape_mut(&mut slide.shapes, id).and_then(|sh| sh.text.as_mut()) {
+                    let (a, b) = convert_body(body);
+                    ok += a;
+                    failed += b;
+                }
+            }
+        }
+        Ok(json!({"converted": ok, "failed": failed}))
+    })
+}
+
 fn edit_equation(s: &mut Session, p: &Value) -> Result<Value> {
     let (id, para, ch) = location(p, "text.editEquation")?;
+    // An imported equation becomes a LaTeX equation first, so it can be edited as one.
+    let imported = s
+        .active()
+        .and_then(|d| d.doc.slides.iter().find_map(|sl| deckcraft_model::find_shape(&sl.shapes, id)))
+        .and_then(|sh| sh.text.clone())
+        .is_some_and(|mut body| equation_or_math_at(&mut body, para, ch).is_some_and(|r| matches!(r.kind, RunKind::Math { .. })));
+    if imported {
+        edit_shapes(s, &json!({"ids": [id]}), "text.editEquation", |sh| {
+            if let Some(run) = sh.text.as_mut().and_then(|b| equation_or_math_at(b, para, ch)) {
+                convert_run(run);
+            }
+            Ok(())
+        })?;
+    }
     s.ui_requests.push(crate::UiRequest::Dialog { id: "equation".into(), params: json!({"id": id, "para": para, "ch": ch}) });
     Ok(Value::Null)
 }
@@ -545,5 +644,72 @@ mod dollar_tests {
         assert_eq!(span("so $$"), None, "the opening of a display");
         assert_eq!(span("so $$x$"), None, "a display being typed");
         assert_eq!(span("a \\$5 b$"), None, "an escaped dollar opens nothing");
+    }
+}
+
+/// When the `}` just typed at `ch` closes `\ref{label}` or `\eqref{label}` in paragraph `p`'s
+/// plain text: its range (`start..ch`), the label and whether it is `\eqref`.
+pub(crate) fn ref_span(p: &deckcraft_model::text::Paragraph, ch: usize) -> Option<(usize, usize, String, bool)> {
+    let chars: Vec<char> = p.text().chars().take(ch).collect();
+    if chars.len() != ch || chars.last() != Some(&'}') {
+        return None;
+    }
+    let open = chars.iter().rposition(|c| *c == '{')?;
+    let label: String = chars[open + 1..ch - 1].iter().collect();
+    if label.trim().is_empty() || label.chars().any(|c| c.is_whitespace() || c == '\u{FFFC}' || c == '\u{b}') {
+        return None;
+    }
+    let head: String = chars[..open].iter().collect();
+    let (start, paren) = if head.ends_with("\\eqref") {
+        (open - "\\eqref".len(), true)
+    } else if head.ends_with("\\ref") {
+        (open - "\\ref".len(), false)
+    } else {
+        return None;
+    };
+    Some((start, ch, label, paren))
+}
+
+/// After a `}` is typed: turn the `\ref{…}` or `\eqref{…}` it closes into a reference. `true`
+/// when it did.
+pub(crate) fn ref_to_reference(s: &mut Session) -> Result<bool> {
+    let Some(t) = s.doc()?.selection.text.clone() else { return Ok(false) };
+    if t.anchor != t.caret {
+        return Ok(false);
+    }
+    let found = {
+        let st = s.doc()?;
+        super::text::body_of(st, &t).and_then(|b| b.paragraphs.get(t.caret.0)).and_then(|p| ref_span(p, t.caret.1))
+    };
+    let Some((start, end, label, paren)) = found else { return Ok(false) };
+    let para = t.caret.0;
+    super::text::edit_text(s, move |body, t| {
+        let at = ed::delete(body, (para, start), (para, end));
+        let props = ed::props_at(body, at);
+        let run = Run { text: label.clone(), props, kind: RunKind::Ref { label: label.clone(), paren } };
+        let src = TextBody { paragraphs: vec![deckcraft_model::text::Paragraph { runs: vec![run], ..Default::default() }], ..Default::default() };
+        let c = ed::insert_body(body, at, &src);
+        t.anchor = c;
+        t.caret = c;
+    })?;
+    Ok(true)
+}
+
+#[cfg(test)]
+mod ref_tests {
+    use super::ref_span;
+    use deckcraft_model::text::{Paragraph, Run};
+
+    fn span(s: &str) -> Option<(usize, usize, String, bool)> {
+        let p = Paragraph { runs: vec![Run::new(s)], ..Default::default() };
+        ref_span(&p, s.chars().count())
+    }
+
+    #[test]
+    fn typed_references_are_recognised() {
+        assert_eq!(span("by \\eqref{eq:lyap}"), Some((3, 18, "eq:lyap".into(), true)));
+        assert_eq!(span("see \\ref{a}"), Some((4, 11, "a".into(), false)));
+        assert_eq!(span("\\textbf{a}"), None);
+        assert_eq!(span("\\ref{}"), None);
     }
 }

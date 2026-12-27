@@ -190,6 +190,11 @@ pub(crate) fn insert(app: &mut SlideApp, row: &mut RibbonRow<'_>) {
             .arrangement(Arrangement::Stacked)
             .show(ui);
         Button::command("latex.editPreamble").label(tl!("Preamble")).icon(Icon::TextBox.id()).arrangement(Arrangement::Stacked).show(ui);
+        Button::command(CommandRef::with_params("text.convertMath", json!({"all": true})))
+            .label(tl!("Convert Equations"))
+            .icon(Icon::Equation.id())
+            .arrangement(Arrangement::Stacked)
+            .show(ui);
     });
     row.group(RibbonGroup::new("text", tl!("Text"), Icon::TextBox.id().into()), |ui| {
         Button::command("insert.textBox").icon(Icon::TextBox.id()).arrangement(Arrangement::Stacked).show(ui);

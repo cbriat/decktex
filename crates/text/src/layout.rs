@@ -810,7 +810,25 @@ fn emit_line_runs(out: &mut TextLayout, p: &ParaShaped, line: &LineInfo, place: 
                 para: line.para,
                 ch: ci,
                 failed: eq.failed,
+                kind: eq.kind,
             });
+            // A numbered equation's number, flush right on its line, on its baseline.
+            if let Some(tag) = &eq.tag {
+                out.equations.push(crate::PlacedEquation {
+                    tex: tag.tex.clone(),
+                    x: out.inner.x1 - tag.width,
+                    baseline: base_y,
+                    width: tag.width,
+                    height: tag.height,
+                    depth: tag.depth,
+                    scale: tag.scale,
+                    color: st.color,
+                    para: line.para,
+                    ch: ci,
+                    failed: tag.failed,
+                    kind: crate::EquationKind::Number,
+                });
+            }
             continue;
         }
         if let Some(r) = cur.as_mut() {

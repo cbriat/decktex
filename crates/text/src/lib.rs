@@ -40,6 +40,7 @@ mod run;
 mod shape;
 mod style;
 mod symbol;
+pub mod unimath;
 
 #[cfg(test)]
 use breaking::{LINE_PITCH, break_opportunities, measure_str};
@@ -148,6 +149,19 @@ pub struct PlacedEquation {
     /// Its character in the paragraph.
     pub ch: usize,
     pub failed: bool,
+    /// What it is: an equation, a numbered equation's number, or a reference.
+    pub kind: EquationKind,
+}
+
+/// What a [`PlacedEquation`] shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum EquationKind {
+    #[default]
+    Equation,
+    /// The number of the numbered equation of the same paragraph and character.
+    Number,
+    /// A `\ref` or `\eqref`.
+    Ref,
 }
 
 /// Which side of a boundary a caret belongs to: `Downstream` sticks to the character after it
@@ -583,3 +597,40 @@ pub fn fit_width(ctx: &Ctx, shape: &Shape, body: &TextBody, rect: Rect, fields: 
 
 #[cfg(test)]
 mod tests;
+
+/// An imported Office equation (OMML, `a14:m` in PowerPoint files) as LaTeX: its source and
+/// whether it is a displayed equation (`m:oMathPara`). `None` when it cannot be read. Kept
+/// per source, so drawing a deck converts each equation once.
+pub fn omml_to_latex(omml: &str) -> Option<(String, bool)> {
+    use std::collections::HashMap;
+    use std::hash::{Hash, Hasher};
+    use std::sync::Mutex;
+    static SEEN: Mutex<Option<HashMap<u64, Option<(String, bool)>>>> = Mutex::new(None);
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    omml.hash(&mut h);
+    let key = h.finish();
+    if let Ok(seen) = SEEN.lock()
+        && let Some(found) = seen.as_ref().and_then(|m| m.get(&key))
+    {
+        return found.clone();
+    }
+    let display = omml.trim_start().starts_with("<m:oMathPara");
+    // The prefix is bound on the element in files PowerPoint writes; bind it when it is not.
+    let xml = if omml.contains("xmlns:m=") {
+        omml.to_owned()
+    } else {
+        omml.replacen("<m:oMath", "<m:oMath xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\"", 1)
+    };
+    let found = craft::math::omml::read_str(&xml)
+        .map(|m| unimath::tidy(&unimath::plain(&craft::math::math_latex::to_latex(&m.nodes))))
+        .filter(|latex| !latex.trim().is_empty())
+        .map(|latex| (latex, display));
+    if let Ok(mut seen) = SEEN.lock() {
+        let map = seen.get_or_insert_with(HashMap::new);
+        if map.len() > 4096 {
+            map.clear();
+        }
+        map.insert(key, found.clone());
+    }
+    found
+}

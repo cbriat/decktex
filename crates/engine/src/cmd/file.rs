@@ -561,7 +561,16 @@ pub fn settle_latex(doc: &Presentation) {
         let mut found = false;
         deckcraft_model::walk(&sl.shapes, &mut |sh, _| {
             found |= sh.text.as_ref().is_some_and(|b| {
-                b.paragraphs.iter().any(|p| p.runs.iter().any(|r| matches!(r.kind, deckcraft_model::text::RunKind::Equation { .. })))
+                b.paragraphs.iter().any(|p| {
+                    p.runs.iter().any(|r| {
+                        matches!(
+                            r.kind,
+                            deckcraft_model::text::RunKind::Equation { .. }
+                                | deckcraft_model::text::RunKind::Math { .. }
+                                | deckcraft_model::text::RunKind::Ref { .. }
+                        )
+                    })
+                })
             });
         });
         found

@@ -34,6 +34,7 @@ pub mod flavor;
 pub mod i18n;
 pub mod icons;
 pub mod media;
+mod menu_bar;
 pub mod menus;
 pub mod opening;
 pub mod os_window;
@@ -145,6 +146,8 @@ struct InputTarget {
 pub struct SlideApp {
     /// Shared services also installed on the window context.
     pub(crate) host: craft::host::Host,
+    /// The menu bar at the top of the screen (macOS).
+    menu_bar: Option<craft::menu::NativeMenu>,
     control: Option<craft::automation::control::ControlChannel>,
     /// The folders the control channel's requests may read and write: the agent folders while the
     /// channel is the agents link's ([`agents`]), `None` (anywhere) for `--control`.

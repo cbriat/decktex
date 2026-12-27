@@ -84,8 +84,9 @@ pub(crate) fn insert_text(s: &mut Session, text: &str, props: Option<RunProps>) 
         }
     };
     let pos = replace_selection(s, &text, props)?;
-    // A typed `$` that closes `$…$` or `$$…$$` makes it an equation.
-    if text == "$" && crate::cmd::latex::dollar_to_equation(s)? {
+    // A typed `$` that closes `$…$` or `$$…$$` makes it an equation; a `}` that closes
+    // `\ref{…}` or `\eqref{…}`, a reference to an equation's number.
+    if (text == "$" && crate::cmd::latex::dollar_to_equation(s)?) || (text == "}" && crate::cmd::latex::ref_to_reference(s)?) {
         let pos = s.doc()?.selection.text.as_ref().map_or(pos, |t| t.caret);
         return Ok(json!({"caret": [pos.0, pos.1]}));
     }

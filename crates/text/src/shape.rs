@@ -42,6 +42,8 @@ pub(crate) fn shape_para(
     // The logical paragraph: its text and each character's style.
     let mut text = String::new();
     let mut char_style: Vec<usize> = vec![];
+    // The deck's equation numbers, worked out once if this paragraph needs them.
+    let mut numbers: Option<deckcraft_tex::numbers::EqNumbers> = None;
     for run in &para.runs {
         let rp = resolve::run(ctx, shape, para, &run.props);
         let mut st = make_style(ctx, &rp, scale, opts.prompt_color);
@@ -49,10 +51,63 @@ pub(crate) fn shape_para(
             RunKind::Text => run.text.clone(),
             RunKind::Break => "\u{b}".into(),
             RunKind::Field { field } => opts.fields.field_in(field, rp.lang.as_deref()).unwrap_or_else(|| run.text.clone()),
-            RunKind::Math { .. } => run.text.clone(),
-            RunKind::Equation { latex, display } => {
+            // An imported Office equation: typeset by TeX from its LaTeX, as the deck's own are.
+            RunKind::Math { omml } => match crate::omml_to_latex(omml) {
+                Some((latex, display)) => {
+                    // An Office equation names its own math font (Cambria Math): the
+                    // paragraph's text decides between sans and serif mathematics.
+                    let text_props = para.runs.iter().find(|r| r.kind == RunKind::Text).map_or(&para.end_props, |r| &r.props);
+                    let text_font = resolve::font_family(ctx, &resolve::run(ctx, shape, para, text_props));
+                    let sans = deckcraft_tex::is_sans_family(&text_font);
+                    st.equation = Some(super::style::EqObject::new(ctx, &latex, display, rp.size.unwrap_or(18.0), scale, sans));
+                    "\u{FFFC}".into()
+                }
+                None => {
+                    // Not readable as an equation: its linear text, as text, still one object.
+                    let escaped: String = run
+                        .text
+                        .chars()
+                        .flat_map(|c| match c {
+                            '\\' => "\\textbackslash{}".chars().collect::<Vec<_>>(),
+                            '{' | '}' | '$' | '&' | '#' | '%' | '_' | '^' | '~' => vec!['\\', c],
+                            c => vec![c],
+                        })
+                        .collect();
+                    let sans = deckcraft_tex::is_sans_family(&resolve::font_family(ctx, &rp));
+                    st.equation =
+                        Some(super::style::EqObject::new(ctx, &format!("\\text{{{escaped}}}"), false, rp.size.unwrap_or(18.0), scale, sans));
+                    "\u{FFFC}".into()
+                }
+            },
+            RunKind::Equation { latex, display, numbered } => {
                 let sans = deckcraft_tex::is_sans_family(&resolve::font_family(ctx, &rp));
-                st.equation = Some(super::style::EqObject::new(ctx, latex, *display, rp.size.unwrap_or(18.0), scale, sans));
+                let size = rp.size.unwrap_or(18.0);
+                let mut eq = super::style::EqObject::new(ctx, latex, *display, size, scale, sans);
+                if deckcraft_tex::numbers::is_numbered(latex, *display, *numbered)
+                    && let Some(n) = numbers.get_or_insert_with(|| deckcraft_tex::numbers::equation_numbers(ctx.pres)).by_place.get(&(
+                        shape.id.0,
+                        pi,
+                        char_style.len(),
+                    ))
+                {
+                    let mut tag = super::style::EqObject::new(ctx, &format!("\\text{{({n})}}"), false, size, scale, sans);
+                    tag.kind = crate::EquationKind::Number;
+                    eq.tag = Some(Box::new(tag));
+                }
+                st.equation = Some(eq);
+                "\u{FFFC}".into()
+            }
+            RunKind::Ref { label, paren } => {
+                let sans = deckcraft_tex::is_sans_family(&resolve::font_family(ctx, &rp));
+                let n = numbers
+                    .get_or_insert_with(|| deckcraft_tex::numbers::equation_numbers(ctx.pres))
+                    .by_label
+                    .get(label)
+                    .map_or_else(|| "??".to_owned(), u32::to_string);
+                let shown = if *paren { format!("\\text{{({n})}}") } else { format!("\\text{{{n}}}") };
+                let mut r = super::style::EqObject::new(ctx, &shown, false, rp.size.unwrap_or(18.0), scale, sans);
+                r.kind = crate::EquationKind::Ref;
+                st.equation = Some(r);
                 "\u{FFFC}".into()
             }
         };

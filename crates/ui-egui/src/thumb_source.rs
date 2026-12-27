@@ -78,6 +78,7 @@ impl ThumbSource<ThumbKey> for DeckThumbs {
             master.map(|master| Arc::as_ptr(master) as usize),
             self.grayscale,
             deckcraft_engine::tex::generation(),
+            deckcraft_engine::tex::numbers::signature(&self.doc),
         ))
     }
 

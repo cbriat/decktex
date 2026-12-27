@@ -18,6 +18,7 @@
 #![forbid(unsafe_code)]
 
 pub mod document;
+pub mod numbers;
 pub mod vector;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -93,7 +94,7 @@ pub fn equation_preamble(deck: &Presentation, sans: bool) -> &str {
 /// faces (Roman, Serif, Times, Georgia…) are not; any other family is.
 pub fn is_sans_family(family: &str) -> bool {
     let f = family.to_ascii_lowercase();
-    if f.contains("sans") {
+    if ["sans", "gothic", "grotesk", "grotesque", "helvetica", "arial", "avenir", "futura"].iter().any(|k| f.contains(k)) {
         return true;
     }
     const SERIF: &[&str] = &[
@@ -243,8 +244,8 @@ impl EqLookup {
 /// the deck's `preamble`: its result, or `Pending` while it is typeset (asking for it the first
 /// time queues it; [`generation`] changes when it arrives).
 pub fn equation(preamble: &str, latex: &str, size_pt: f64, display: bool) -> EqLookup {
-    // (`preamble`: see [`equation_preamble`].)
-    service::equation(preamble, latex, size_pt, display)
+    // (`preamble`: see [`equation_preamble`].) Labels and \nonumber are not drawn.
+    service::equation(preamble, &numbers::strip_numbering(latex), size_pt, display)
 }
 
 /// Changes whenever new results arrive.
@@ -328,10 +329,12 @@ pub fn worker_entry() -> Option<std::process::ExitCode> {
 mod family_tests {
     #[test]
     fn serif_and_sans_families_are_told_apart() {
-        for sans in ["Latin Modern Sans", "Inter", "Open Sans", "Helvetica", "Arial", "Liberation Sans"] {
+        for sans in ["Latin Modern Sans", "Inter", "Open Sans", "Helvetica", "Arial", "Liberation Sans", "Franklin Gothic Book", "Century Gothic"] {
             assert!(super::is_sans_family(sans), "{sans}");
         }
-        for serif in ["Latin Modern Roman", "Times New Roman", "Georgia", "Merriweather", "Liberation Serif", "TeX Gyre Pagella"] {
+        for serif in
+            ["Latin Modern Roman", "Times New Roman", "Georgia", "Merriweather", "Liberation Serif", "TeX Gyre Pagella", "Century Schoolbook"]
+        {
             assert!(!super::is_sans_family(serif), "{serif}");
         }
     }

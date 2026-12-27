@@ -244,6 +244,7 @@ impl Session {
         let q = m.inverse() * p;
         l.equations
             .iter()
+            .filter(|e| e.kind == deckcraft_text::EquationKind::Equation)
             .find(|e| q.x >= e.x && q.x <= e.x + e.width && q.y >= e.baseline - e.height && q.y <= e.baseline + e.depth)
             .map(|e| (e.para, e.ch))
     }

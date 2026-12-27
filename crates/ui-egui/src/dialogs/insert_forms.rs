@@ -175,7 +175,7 @@ pub(crate) mod equation {
     use std::time::{Duration, Instant};
 
     const SETTLE: Duration = Duration::from_millis(400);
-    static TYPED: Mutex<Option<(String, bool, Instant)>> = Mutex::new(None);
+    static TYPED: Mutex<Option<(String, bool, bool, Instant)>> = Mutex::new(None);
 
     /// (shape, paragraph, character) of the equation the editor is for.
     fn place(fields: &DialogFields) -> Option<(u32, usize, usize)> {
@@ -183,15 +183,20 @@ pub(crate) mod equation {
         Some((u32::try_from(n("id")?).ok()?, usize::try_from(n("para")?).ok()?, usize::try_from(n("ch")?).ok()?))
     }
 
-    /// The equation's current LaTeX and style, from the document.
-    fn current(app: &mut SlideApp, at: (u32, usize, usize)) -> Option<(String, bool, Vec<(bool, String)>)> {
+    /// The equation's current LaTeX, style (displayed, numbered) and TeX's messages.
+    fn current(app: &mut SlideApp, at: (u32, usize, usize)) -> Option<(String, bool, bool, Vec<(bool, String)>)> {
         let r = app.run("text.equation", json!({"id": at.0, "para": at.1, "ch": at.2})).ok()?;
         let messages = r.get("messages").and_then(Value::as_array).map(|a| {
             a.iter()
                 .map(|m| (m.get("error").and_then(Value::as_bool).unwrap_or(false), m.get("text").and_then(Value::as_str).unwrap_or("").to_owned()))
                 .collect()
         });
-        Some((r.get("latex")?.as_str()?.to_owned(), r.get("display").and_then(Value::as_bool).unwrap_or(false), messages.unwrap_or_default()))
+        Some((
+            r.get("latex")?.as_str()?.to_owned(),
+            r.get("display").and_then(Value::as_bool).unwrap_or(false),
+            r.get("numbered").and_then(Value::as_bool).unwrap_or(false),
+            messages.unwrap_or_default(),
+        ))
     }
 
     pub(crate) fn open(app: &SlideApp, ctx: &Context, params: &Value) -> HostedParamDialog {
@@ -202,7 +207,7 @@ pub(crate) mod equation {
         fields.set("ch", n("ch"));
         // The source as the document has it (read without a command: `open` can't mutate).
         let at = (n("id") as u32, n("para") as usize, n("ch") as usize);
-        let (latex, display) = app
+        let (latex, display, numbered) = app
             .session
             .active()
             .and_then(|d| d.doc.slides.iter().find_map(|s| deckcraft_model::find_shape(&s.shapes, deckcraft_model::ShapeId(at.0))))
@@ -212,7 +217,7 @@ pub(crate) mod equation {
                 let mut c = 0;
                 p.runs.iter().find_map(|r| {
                     let hit = (c == at.2).then(|| match &r.kind {
-                        deckcraft_model::text::RunKind::Equation { latex, display } => Some((latex.clone(), *display)),
+                        deckcraft_model::text::RunKind::Equation { latex, display, numbered } => Some((latex.clone(), *display, *numbered)),
                         _ => None,
                     });
                     c += r.char_len();
@@ -222,6 +227,7 @@ pub(crate) mod equation {
             .unwrap_or_default();
         fields.set("latex", latex);
         fields.set("display", display);
+        fields.set("numbered", numbered);
         if let Ok(mut t) = TYPED.lock() {
             *t = None;
         }
@@ -255,6 +261,13 @@ pub(crate) mod equation {
                 Param::read_only_text("note", "", tl!("LaTeX, without dollars: \\frac{a}{b}, x^2, \\int_0^1 f(t)\\,dt.")).full_width(),
                 Param::new("latex", tl!("LaTeX"), ParamKind::text("")).multiline(4).hint(tl!("LaTeX")).full_width(),
                 Param::new("display", tl!("Display (own line)"), ParamKind::bool(false)),
+                Param::new("numbered", tl!("Numbered (display only)"), ParamKind::bool(false)),
+                Param::read_only_text(
+                    "labels",
+                    "",
+                    tl!("\\label{name} in the LaTeX numbers it; type \\ref{name} or \\eqref{name} in the text to refer to it."),
+                )
+                .full_width(),
                 messages,
             ],
             "Done",
@@ -267,13 +280,14 @@ pub(crate) mod equation {
         let Some(at) = place(&fields) else { return };
         let latex = fields.text("latex").unwrap_or_default().to_owned();
         let display = fields.bool("display").unwrap_or(false);
-        let Some((have, have_display, messages)) = current(app, at) else { return };
+        let numbered = fields.bool("numbered").unwrap_or(false);
+        let Some((have, have_display, have_numbered, messages)) = current(app, at) else { return };
         // TeX's messages, kept in a hidden field the messages row reads.
         let text: String = messages.iter().map(|(e, t)| format!("{}{t}\n", if *e { "!" } else { "" })).collect();
         if dialog.fields().text("messagesText") != Some(text.as_str()) {
             dialog.set_field("messagesText", text.into());
         }
-        if latex == have && display == have_display {
+        if latex == have && display == have_display && numbered == have_numbered {
             if deckcraft_engine::tex::busy() {
                 ctx.request_repaint_after(Duration::from_millis(100));
             }
@@ -282,9 +296,9 @@ pub(crate) mod equation {
         let settled = {
             let Ok(mut t) = TYPED.lock() else { return };
             match t.as_ref() {
-                Some((s, d, since)) if *s == latex && *d == display => since.elapsed() >= SETTLE,
+                Some((s, d, n, since)) if *s == latex && *d == display && *n == numbered => since.elapsed() >= SETTLE,
                 _ => {
-                    *t = Some((latex.clone(), display, Instant::now()));
+                    *t = Some((latex.clone(), display, numbered, Instant::now()));
                     false
                 }
             }
@@ -293,7 +307,9 @@ pub(crate) mod equation {
             ctx.request_repaint_after(SETTLE);
             return;
         }
-        if let Err(e) = app.run("text.setEquation", json!({"id": at.0, "para": at.1, "ch": at.2, "latex": latex, "display": display})) {
+        if let Err(e) =
+            app.run("text.setEquation", json!({"id": at.0, "para": at.1, "ch": at.2, "latex": latex, "display": display, "numbered": numbered}))
+        {
             log::warn!("equation editor: {e}");
         }
     }
@@ -308,10 +324,11 @@ pub(crate) mod equation {
         // A newline the shortcut may have typed is a space in mathematics: drop it at the end.
         let latex = fields.text("latex").unwrap_or_default().trim_end().to_owned();
         let display = fields.bool("display").unwrap_or(false);
-        if let Some((have, have_display, _)) = current(app, at)
-            && (have != latex || have_display != display)
+        let numbered = fields.bool("numbered").unwrap_or(false);
+        if let Some((have, have_display, have_numbered, _)) = current(app, at)
+            && (have != latex || have_display != display || have_numbered != numbered)
         {
-            app.run("text.setEquation", json!({"id": at.0, "para": at.1, "ch": at.2, "latex": latex, "display": display}))?;
+            app.run("text.setEquation", json!({"id": at.0, "para": at.1, "ch": at.2, "latex": latex, "display": display, "numbered": numbered}))?;
         }
         Ok(())
     }

@@ -575,8 +575,11 @@ mod tests {
 
     #[test]
     fn an_equation_is_one_character_that_typing_never_enters() {
-        let eq =
-            Run { text: "\\frac{a}{b}".into(), props: RunProps::default(), kind: RunKind::Equation { latex: "\\frac{a}{b}".into(), display: false } };
+        let eq = Run {
+            text: "\\frac{a}{b}".into(),
+            props: RunProps::default(),
+            kind: RunKind::Equation { latex: "\\frac{a}{b}".into(), display: false, numbered: false },
+        };
         let mut body = TextBody {
             paragraphs: vec![Paragraph { runs: vec![Run::new("x "), eq.clone(), Run::new(" y")], ..Default::default() }],
             ..Default::default()

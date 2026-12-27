@@ -132,8 +132,9 @@ pub(crate) fn show(app: &mut SlideApp, ui: &mut egui::Ui, space: &CanvasSpace) {
         Revision::of(&(
             (uid, page, dimensions, source.slide.as_ref().map(|s| Arc::as_ptr(s) as usize), source.master.as_ref().map(|m| Arc::as_ptr(m) as usize)),
             (size, scale.to_bits(), region, editing_text, crate::media::gif_key(&gifs), anim_key(anim), app.ui.grayscale),
-            // LaTeX boxes change when TeX's results arrive, not with the document.
-            deckcraft_engine::tex::generation(),
+            // LaTeX boxes change when TeX's results arrive, not with the document; equation
+            // numbers and references when another slide's numbering does.
+            (deckcraft_engine::tex::generation(), deckcraft_engine::tex::numbers::signature(render_doc)),
             // The interface language the placeholder prompts are drawn in; a master or layout page
             // draws none, so a language switch doesn't redraw it.
             layout.is_none().then(|| crate::i18n::current().code()),

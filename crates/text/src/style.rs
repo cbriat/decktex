@@ -200,6 +200,10 @@ pub(crate) struct EqObject {
     /// Layout units per PostScript point of TeX's result.
     pub(crate) scale: f64,
     pub(crate) failed: bool,
+    /// What it shows: an equation, or a reference's number.
+    pub(crate) kind: crate::EquationKind,
+    /// A numbered equation's number, `(n)`, set flush right on its line.
+    pub(crate) tag: Option<Box<EqObject>>,
 }
 
 impl EqObject {
@@ -211,13 +215,29 @@ impl EqObject {
         // DeckCraft sizes are PostScript points; TeX's are TeX points.
         let found = deckcraft_tex::equation(preamble, latex, size * deckcraft_tex::TEX_PT_PER_BP, display);
         match found.tex() {
-            Some(t) => {
-                EqObject { tex: Some(t.clone()), width: t.width * scale, height: t.height * scale, depth: t.depth * scale, scale, failed: false }
-            }
+            Some(t) => EqObject {
+                tex: Some(t.clone()),
+                width: t.width * scale,
+                height: t.height * scale,
+                depth: t.depth * scale,
+                scale,
+                failed: false,
+                kind: crate::EquationKind::Equation,
+                tag: None,
+            },
             None => {
                 let chars = latex.chars().filter(|c| !c.is_whitespace()).count().clamp(1, 40) as f64;
                 let failed = matches!(found, deckcraft_tex::EqLookup::Failed(_));
-                EqObject { tex: None, width: size * scale * 0.45 * chars, height: size * scale * 0.7, depth: size * scale * 0.2, scale, failed }
+                EqObject {
+                    tex: None,
+                    width: size * scale * 0.45 * chars,
+                    height: size * scale * 0.7,
+                    depth: size * scale * 0.2,
+                    scale,
+                    failed,
+                    kind: crate::EquationKind::Equation,
+                    tag: None,
+                }
             }
         }
     }

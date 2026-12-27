@@ -10026,7 +10026,7 @@ fn a_double_click_opens_an_equation_in_a_placeholder_placed_by_its_layout() {
         let eq = deckcraft_model::Run {
             text: "x^2+y^2=1".into(),
             props: Default::default(),
-            kind: deckcraft_model::text::RunKind::Equation { latex: "x^2+y^2=1".into(), display: false },
+            kind: deckcraft_model::text::RunKind::Equation { latex: "x^2+y^2=1".into(), display: false, numbered: false },
         };
         sh.text.get_or_insert_with(Default::default).paragraphs =
             vec![deckcraft_model::Paragraph { runs: vec![deckcraft_model::Run::new("Test "), eq], ..Default::default() }];
@@ -10073,4 +10073,32 @@ fn a_single_click_on_an_equation_only_places_the_caret() {
     s.pointer(ev(PointerKind::Up)).unwrap();
     assert!(s.ui_requests.is_empty(), "a single click opens nothing: {:?}", s.ui_requests);
     assert!(s.doc().unwrap().selection.text.is_some(), "the text is still edited");
+}
+
+#[test]
+fn double_click_on_an_imported_equation_converts_it_to_latex() {
+    let mut s = session();
+    let id = s.execute("insert.textBox", &json!({"rect": [100.0, 100.0, 400.0, 60.0]})).unwrap()["id"].as_u64().unwrap() as u32;
+    let omml = r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:sSub><m:e><m:r><m:t>𝑥</m:t></m:r></m:e><m:sub><m:r><m:t>0</m:t></m:r></m:sub></m:sSub></m:oMath>"#;
+    s.edit(|doc, _| {
+        let slide = std::sync::Arc::make_mut(&mut doc.slides[0]);
+        let sh = deckcraft_model::find_shape_mut(&mut slide.shapes, deckcraft_model::ShapeId(id)).unwrap();
+        let math =
+            deckcraft_model::Run {
+                text: "𝑥0".into(), props: Default::default(), kind: deckcraft_model::text::RunKind::Math { omml: omml.into() }
+            };
+        sh.text.get_or_insert_with(Default::default).paragraphs =
+            vec![deckcraft_model::Paragraph { runs: vec![deckcraft_model::Run::new("every "), math], ..Default::default() }];
+        Ok(())
+    })
+    .unwrap();
+    s.ui_requests.clear();
+    s.execute("text.editEquation", &json!({"id": id, "para": 0, "ch": 6})).unwrap();
+    let runs = &s.doc().unwrap().shapes().iter().find(|sh| sh.id.0 == id).unwrap().text.as_ref().unwrap().paragraphs[0].runs;
+    assert!(
+        matches!(&runs[1].kind, deckcraft_model::text::RunKind::Equation { latex, .. } if latex.contains("x") && latex.contains('0') && !latex.contains('𝑥')),
+        "converted to plain LaTeX: {:?}",
+        runs[1].kind
+    );
+    assert!(s.ui_requests.iter().any(|r| matches!(r, crate::UiRequest::Dialog { id, .. } if id == "equation")));
 }

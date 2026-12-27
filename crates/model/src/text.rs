@@ -587,6 +587,16 @@ pub enum RunKind {
         latex: String,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         display: bool,
+        /// A displayed equation that carries a number even without a `\label`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        numbered: bool,
+    },
+    /// A reference to a numbered equation by its `\label`: `\ref` shows its number, `\eqref`
+    /// (`paren`) its number in parentheses; one object in the line, like an equation.
+    Ref {
+        label: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        paren: bool,
     },
 }
 
@@ -623,7 +633,8 @@ impl Run {
         match self.kind {
             RunKind::Break => "\u{b}",
             // An equation is one object in the line, whatever its source.
-            RunKind::Equation { .. } => "\u{FFFC}",
+            // An equation (LaTeX or imported Office math) and a reference are one object in the line.
+            RunKind::Equation { .. } | RunKind::Ref { .. } | RunKind::Math { .. } => "\u{FFFC}",
             _ => &self.text,
         }
     }

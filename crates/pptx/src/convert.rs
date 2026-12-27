@@ -796,8 +796,10 @@ fn run_props_from(r: cd_text::RunProps) -> dm_text::RunProps {
 fn run_to(r: &dm_text::Run) -> cd_text::Run {
     cd_text::Run {
         text: match &r.kind {
-            dm_text::RunKind::Equation { latex, display: false } => format!("${latex}$"),
-            dm_text::RunKind::Equation { latex, display: true } => format!("$${latex}$$"),
+            dm_text::RunKind::Equation { latex, display: false, .. } => format!("${latex}$"),
+            dm_text::RunKind::Equation { latex, display: true, .. } => format!("$${latex}$$"),
+            dm_text::RunKind::Ref { label, paren: false } => format!("\\ref{{{label}}}"),
+            dm_text::RunKind::Ref { label, paren: true } => format!("\\eqref{{{label}}}"),
             _ => r.text.clone(),
         },
         props: run_props_to(&r.props),
@@ -807,7 +809,7 @@ fn run_to(r: &dm_text::Run) -> cd_text::Run {
             dm_text::RunKind::Field { field } => cd_text::RunKind::Field { field: field.clone() },
             dm_text::RunKind::Math { omml } => cd_text::RunKind::Math { omml: omml.clone() },
             // PowerPoint has no LaTeX equations: they are written as their source text.
-            dm_text::RunKind::Equation { .. } => cd_text::RunKind::Text,
+            dm_text::RunKind::Equation { .. } | dm_text::RunKind::Ref { .. } => cd_text::RunKind::Text,
         },
     }
 }
