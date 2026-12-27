@@ -58,8 +58,8 @@ DeckTeX builds as DeckCraft does: the crates, commands and file format keep Deck
 (`deckcraft-*`, `.deckcraft`), so DeckCraft's changes can still be merged in.
 
 ```sh
-git clone -b latex https://github.com/cbriat/deckcraft deckTeX
-cd deckTeX
+git clone -b latex https://github.com/cbriat/decktex
+cd decktex
 cargo run --release -p deckcraft            # the app
 cargo run --release -p deckcraft-cli -- render --sample --all --scale 1 out/
 ```
