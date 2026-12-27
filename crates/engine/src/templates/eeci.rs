@@ -29,23 +29,23 @@ mod at {
     pub const GAP: f64 = 16.0;
 }
 
-struct Builder<'a> {
-    doc: &'a mut Presentation,
-    sx: f64,
-    sy: f64,
+pub(super) struct Builder<'a> {
+    pub(super) doc: &'a mut Presentation,
+    pub(super) sx: f64,
+    pub(super) sy: f64,
 }
 
 impl Builder<'_> {
-    fn id(&mut self) -> Result<ShapeId> {
+    pub(super) fn id(&mut self) -> Result<ShapeId> {
         self.doc.alloc_id().map(ShapeId).ok_or_else(|| bad("file.new", NO_ID_SPACE))
     }
 
-    fn xfrm(&self, x: f64, y: f64, w: f64, h: f64) -> Xfrm {
+    pub(super) fn xfrm(&self, x: f64, y: f64, w: f64, h: f64) -> Xfrm {
         Xfrm::new(x * self.sx, y * self.sy, w * self.sx, h * self.sy)
     }
 
     /// A placeholder (`kind` and `idx`) with its own first-level style and, when given, its prompt.
-    fn placeholder(
+    pub(super) fn placeholder(
         &mut self,
         name: &str,
         (kind, idx): (PhType, u32),
@@ -92,7 +92,7 @@ impl Builder<'_> {
         })
     }
 
-    fn slide_number(&mut self) -> Result<Shape> {
+    pub(super) fn slide_number(&mut self) -> Result<Shape> {
         let level = LevelStyle {
             para: ParaProps { align: Some(Align::Right), ..Default::default() },
             run: RunProps { size: Some(8.0), fill: Some(Fill::solid(ColorRef::scheme(SchemeSlot::Tx2))), ..Default::default() },
@@ -123,7 +123,7 @@ impl Builder<'_> {
         self.placeholder(name, (PhType::Obj, idx), (x, y, w, h), LevelStyle::default(), Anchor::Top, "")
     }
 
-    fn layout(&mut self, name: &str, kind: LayoutType, shapes: Vec<Shape>) -> Result<Layout> {
+    pub(super) fn layout(&mut self, name: &str, kind: LayoutType, shapes: Vec<Shape>) -> Result<Layout> {
         Ok(Layout {
             id: LayoutId(self.id()?.0),
             name: name.into(),

@@ -261,6 +261,17 @@ pub fn builtin_themes() -> Vec<Theme> {
             "Franklin Gothic Medium",
             "Franklin Gothic Book",
         ),
+        // DeckTeX's talk design in the Swiss university beamer look: a deep blue band on white,
+        // with nine other colours of that palette as its accents and links.
+        t(
+            "Zurich",
+            scheme(
+                "Zurich",
+                ["000000", "FFFFFF", "1F407A", "F2F2F2", "1F407A", "1269B0", "A8322D", "485A2C", "91056A", "007A96", "1269B0", "6F6F64"],
+            ),
+            "Latin Modern Sans",
+            "Latin Modern Sans",
+        ),
     ]
 }
 

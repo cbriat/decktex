@@ -14,6 +14,7 @@ use crate::Result;
 use crate::cmd::{bad, slide::find_layout};
 
 mod eeci;
+mod zurich;
 
 /// One slide of a starter: a layout, a title, text for each non-title placeholder in order, and
 /// optional speaker notes.
@@ -187,6 +188,19 @@ const STARTERS: &[Starter] = &[
             seed("titleOnly", "A slide with free placement", &["Pictures, equations and diagrams go anywhere under the bar"], ""),
             seed("twoContent", "Two windows", &["Side by side", "On the left", "On the right"], ""),
             seed("sectionHeader", "The next part", &["What it covers"], ""),
+        ],
+    },
+    Starter {
+        design: Some(zurich::apply),
+        name: "Zurich",
+        summary: "A research talk: a band in the main colour along the top, bold titles under it, square list markers, and a title slide with a picture over a coloured panel",
+        theme: "Zurich",
+        slides: &[
+            seed("title", "Title of the talk", &["Speaker\nInstitution\nEvent, place and date"], ""),
+            seed("titleAndContent", "Motivation", &["A first point\n\tA detail\nA second point"], ""),
+            seed("sectionHeader", "A first part", &["What it covers"], ""),
+            seed("twoContent", "Two columns", &["On the left", "On the right"], ""),
+            seed("titleOnly", "A slide with free placement", &[], ""),
         ],
     },
 ];
@@ -384,5 +398,35 @@ mod tests {
         assert!(texts.iter().any(|t| t == "Its subtitle") && texts.iter().any(|t| t.contains("A first point")), "{texts:?}");
         let tex = crate::cmd::texexport::beamer(doc, "deck").tex;
         assert!(tex.contains("% Bar (drawing)"), "the bar is among the graphics behind the slides");
+    }
+
+    #[test]
+    fn zurich_slides_have_the_band_over_the_title_and_square_markers_drawn_in_latex() {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({"template": "Zurich"})).unwrap();
+        let doc = &s.active().unwrap().doc;
+        let master = &doc.masters[0];
+        // The band is the master's: every slide shows it, across the top, above the titles.
+        let band = master.shapes.iter().find(|s| s.name == "Band").and_then(|s| s.xfrm).unwrap();
+        let ph = |l: &deckcraft_model::Layout, kind: deckcraft_model::PhType| {
+            l.shapes.iter().find(|s| s.ph.as_ref().is_some_and(|p| p.kind == kind)).and_then(|s| s.xfrm).unwrap()
+        };
+        let content = master.layouts.iter().find(|l| l.kind == deckcraft_model::LayoutType::TitleAndContent).unwrap();
+        let (title, body) = (ph(content, deckcraft_model::PhType::Title), ph(content, deckcraft_model::PhType::Obj));
+        assert!(band.w > doc.slide_size.width * 0.9 && band.y + band.h <= title.y && title.y + title.h <= body.y, "band, title, content");
+        // The title slide: the picture under the band, the panel under it holding title and subtitle.
+        let first = master.layouts.iter().find(|l| l.kind == deckcraft_model::LayoutType::Title).unwrap();
+        let picture = ph(first, deckcraft_model::PhType::Picture);
+        let panel = first.shapes.iter().find(|s| s.name == "Panel").and_then(|s| s.xfrm).unwrap();
+        let (ctr, sub) = (ph(first, deckcraft_model::PhType::CtrTitle), ph(first, deckcraft_model::PhType::SubTitle));
+        assert!(picture.y >= band.y + band.h - 0.5 && picture.y + picture.h <= panel.y + 0.5, "picture between band and panel");
+        assert!([ctr, sub].iter().all(|x| x.y >= panel.y && x.y + x.h <= panel.y + panel.h), "the title's texts on the panel");
+        let texts: Vec<String> = doc.slides[0].shapes.iter().filter_map(|s| s.text.as_ref()).map(|t| t.text()).collect();
+        assert!(texts.iter().any(|t| t.starts_with("Speaker")), "the starter's speaker lines in the subtitle: {texts:?}");
+        // LaTeX: the band behind the slides; square markers drawn, not left to a font without them.
+        let tex = crate::cmd::texexport::beamer(doc, "deck").tex;
+        assert!(tex.contains("% Band (drawing)"));
+        assert!(tex.contains("\\item[{\\tikz") && !tex.contains("\\item[■]"), "markers drawn");
+        assert!(tex.contains("\\setlength{\\itemsep}"), "the space between items kept");
     }
 }

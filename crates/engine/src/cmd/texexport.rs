@@ -937,6 +937,62 @@ fn table_tex(out: &Writer, ctx: &Ctx, shape: &Shape, t: &deckcraft_model::table:
 }
 
 /// The list a paragraph is an item of: `itemize`, `enumerate` or none.
+/// A list marker as LaTeX any font sets: the usual geometric ones drawn with TikZ (a square, circle,
+/// diamond or triangle, filled or outlined) about as large as the character `bullet` shows at
+/// `bullet_size` pt beside `size` pt text, in `colour`; dashes and arrows as text, any other
+/// character as itself.
+fn marker_tex(bullet: &str, size: f64, bullet_size: f64, colour: Option<deckcraft_model::Rgba>) -> String {
+    // The shape's side, and its bottom: centred a third of the text size above the baseline.
+    let s = (bullet_size * 0.42).max(1.0);
+    let r = (size * 0.3 - s / 2.0).max(0.0);
+    let n = |v: f64| bp(v);
+    let fill = colour.map_or_else(String::new, |c| format!("[fill={{rgb,255:red,{};green,{};blue,{}}}]", c.r, c.g, c.b));
+    let draw = colour.map_or_else(
+        || format!("[line width={}]", n(s * 0.12)),
+        |c| format!("[draw={{rgb,255:red,{};green,{};blue,{}}},line width={}]", c.r, c.g, c.b, n(s * 0.12)),
+    );
+    let shape = match bullet {
+        "■" | "▪" | "◼" | "◾" => Some(format!("\\fill{fill} (0,{}) rectangle ({},{});", n(r), n(s), n(r + s))),
+        "□" | "▫" | "◻" | "◽" => Some(format!("\\draw{draw} (0,{}) rectangle ({},{});", n(r), n(s), n(r + s))),
+        "•" | "●" | "⚫" => Some(format!("\\fill{fill} ({},{}) circle ({});", n(s / 2.0), n(r + s / 2.0), n(s / 2.0))),
+        "○" | "◦" | "⚪" => Some(format!("\\draw{draw} ({},{}) circle ({});", n(s / 2.0), n(r + s / 2.0), n(s * 0.44))),
+        "◆" | "♦" => Some(format!(
+            "\\fill{fill} ({},{}) -- ({},{}) -- ({},{}) -- ({},{}) -- cycle;",
+            n(s / 2.0),
+            n(r),
+            n(s),
+            n(r + s / 2.0),
+            n(s / 2.0),
+            n(r + s),
+            n(0.0),
+            n(r + s / 2.0)
+        )),
+        "◇" => Some(format!(
+            "\\draw{draw} ({},{}) -- ({},{}) -- ({},{}) -- ({},{}) -- cycle;",
+            n(s / 2.0),
+            n(r),
+            n(s),
+            n(r + s / 2.0),
+            n(s / 2.0),
+            n(r + s),
+            n(0.0),
+            n(r + s / 2.0)
+        )),
+        "►" | "▶" | "➢" | "‣" | "➤" | "▸" => {
+            Some(format!("\\fill{fill} (0,{}) -- ({},{}) -- (0,{}) -- cycle;", n(r), n(s), n(r + s / 2.0), n(r + s)))
+        }
+        "✓" | "✔" => Some(format!("\\draw{draw} (0,{}) -- ({},{}) -- ({},{});", n(r + s * 0.5), n(s * 0.38), n(r + s * 0.1), n(s), n(r + s))),
+        _ => None,
+    };
+    let text = |t: &str| colour.map_or_else(|| t.to_owned(), |c| format!("\\textcolor[RGB]{{{},{},{}}}{{{t}}}", c.r, c.g, c.b));
+    match (shape, bullet) {
+        (Some(path), _) => format!("\\tikz[baseline=0pt]{{{path}}}"),
+        (None, "–" | "—" | "-") => text("\\textendash"),
+        (None, "→" | "⇒" | "➔" | "➜") => text(if bullet == "⇒" { "$\\Rightarrow$" } else { "$\\rightarrow$" }),
+        (None, other) => text(&escape(other)),
+    }
+}
+
 fn list_of(bullet: &Option<Bullet>) -> Option<&'static str> {
     match bullet {
         Some(Bullet::Char { .. } | Bullet::Picture { .. }) => Some("itemize"),
@@ -969,12 +1025,6 @@ fn text_tex(w: &Writer, ctx: &Ctx, shape: &Shape, body: &TextBody) -> String {
                 break;
             }
         }
-        if let Some(env) = list
-            && open.last().is_none_or(|&(_, level)| level < p.level)
-        {
-            let _ = writeln!(out, "\\begin{{{env}}}");
-            open.push((env, p.level));
-        }
         let pi = out_index(body, p);
         if p.overlay.as_ref().is_some_and(|o| o.pause) {
             out.push_str("% \\pause\n");
@@ -1006,6 +1056,20 @@ fn text_tex(w: &Writer, ctx: &Ctx, shape: &Shape, body: &TextBody) -> String {
             None => 0.0,
         };
         let (before, after) = (space(&props.space_before), space(&props.space_after));
+        // A list opens here; the space before its items, between them.
+        if let Some(env) = list
+            && open.last().is_none_or(|&(_, level)| level < p.level)
+        {
+            // (A list inside another starts after the space its first item has before it.)
+            if before > 0.05 && !open.is_empty() {
+                let _ = writeln!(out, "\\vspace{{{}}}", bp(before));
+            }
+            let _ = writeln!(out, "\\begin{{{env}}}");
+            if before > 0.05 {
+                let _ = writeln!(out, "\\setlength{{\\itemsep}}{{{}}}", bp(before));
+            }
+            open.push((env, p.level));
+        }
         if before > 0.05 && list.is_none() {
             let _ = writeln!(out, "\\vspace{{{}}}", bp(before));
         }
@@ -1024,7 +1088,12 @@ fn text_tex(w: &Writer, ctx: &Ctx, shape: &Shape, body: &TextBody) -> String {
             let item_spec = if only { None } else { steps.clone() };
             // The paragraph's own bullet character; numbered lists keep LaTeX's numbers.
             let label = match &props.bullet {
-                Some(Bullet::Char { char }) => format!("[{}]", escape(char)),
+                Some(Bullet::Char { char }) => {
+                    let colour = props.bullet_color.as_ref().map(|c| ctx.color(c, None));
+                    let side = props.bullet_size_points.unwrap_or(size * props.bullet_size.unwrap_or(1.0));
+                    // (In braces: TikZ's own brackets would end `\\item[…]`.)
+                    format!("[{{{}}}]", marker_tex(char, size, side, colour))
+                }
                 _ => String::new(),
             };
             let item = item_spec.map_or_else(|| format!("\\item{label} "), |s| format!("\\item{}{label} ", spec(&s)));
