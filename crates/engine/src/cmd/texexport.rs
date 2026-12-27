@@ -402,7 +402,7 @@ fn shape_tex(tex: &mut String, out: &mut Writer, ctx: &Ctx, shape: &Shape, (x, y
                 None => format!("% video “{name}”{link}\n"),
             }
         }
-        ShapeKind::Table(t) => table_tex(out, ctx, shape, t, w),
+        ShapeKind::Table(t) => table_tex(out, ctx, shape, t),
         ShapeKind::Chart(c) => match super::tikz::chart(ctx, c, w, h) {
             Some(drawing) => drawing,
             // Chart types without a pgfplots counterpart here: DeckCraft's own drawing of it.
@@ -511,32 +511,25 @@ fn wrap(steps: Option<&str>, only: bool, alert: Option<&str>) -> (String, String
 }
 
 /// A table as a tabular of its cells' text, its columns sharing the width.
-fn table_tex(out: &Writer, ctx: &Ctx, shape: &Shape, t: &deckcraft_model::table::Table, w: f64) -> String {
-    let cols = t.rows.first().map_or(0, |r| r.cells.len()).max(1);
-    let mut tex = format!("\\begin{{tabular}}{{{}}}\n", format!("p{{{}}}", bp(w / cols as f64 - 12.0)).repeat(cols));
-    for row in &t.rows {
-        // A cell's paragraphs, each with its runs (equations as LaTeX) at its size.
-        let cells: Vec<String> = row
-            .cells
-            .iter()
-            .map(|c| {
-                let paras: Vec<String> = c
-                    .text
-                    .paragraphs
-                    .iter()
-                    .filter(|p| !p.runs.is_empty())
-                    .map(|p| {
-                        let size = p.runs.iter().find_map(|r| resolve::run(ctx, shape, p, &r.props).size).unwrap_or(18.0);
-                        format!("{{\\fontsize{{{}}}{{{}}}\\selectfont {}}}", round(size), round(size * 1.2), runs_tex(out, ctx, shape, p, size, 1.0))
-                    })
-                    .collect();
-                paras.join("\\newline ")
+/// A table as the slide shows it (TikZ): fills, borders and each cell's text in its place.
+fn table_tex(out: &Writer, ctx: &Ctx, shape: &Shape, t: &deckcraft_model::table::Table) -> String {
+    let (backgrounds, cells) = deckcraft_render::table_cells(ctx, t, &deckcraft_text::NoFields);
+    let text: Vec<_> = cells
+        .iter()
+        .map(|c| {
+            if c.body.is_empty() {
+                return None;
+            }
+            let cell = Shape::table_cell(c.body.clone());
+            let b = &c.body.body;
+            Some(super::tikz::TableText {
+                latex: text_tex(out, ctx, &cell, &c.body),
+                anchor: b.anchor,
+                margins: [b.inset_l.unwrap_or(7.2), b.inset_r.unwrap_or(7.2), b.inset_t.unwrap_or(3.6), b.inset_b.unwrap_or(3.6)],
             })
-            .collect();
-        let _ = writeln!(tex, "{} \\\\", cells.join(" & "));
-    }
-    tex.push_str("\\end{tabular}\n");
-    tex
+        })
+        .collect();
+    super::tikz::table(ctx, &backgrounds, &cells, &text, &format!("dcfade{}", shape.id.0))
 }
 
 /// The list a paragraph is an item of: `itemize`, `enumerate` or none.
@@ -794,5 +787,27 @@ mod tests {
         // The run in another typeface switches to it, defined only if the font is installed.
         assert!(preamble.contains("\\IfFontExistsTF{Georgia}{\\newfontfamily\\dcfontA{Georgia}}"));
         assert!(body.contains("\\dcfontA In Georgia") || body.contains("\\dcfontA \\textcolor"));
+    }
+
+    #[test]
+    fn a_table_keeps_its_style_fills_and_cell_text() {
+        let mut s = Session::with_new();
+        s.execute("insert.table", &json!({"rows": 3, "cols": 2, "rect": [60, 60, 400, 120]})).unwrap();
+        s.execute("table.style", &json!({"style": "medium2-accent1"})).unwrap();
+        for (r, c, t) in [(0, 0, "Head"), (1, 0, "Body"), (2, 1, "Last")] {
+            s.execute("text.set", &json!({"cell": [r, c], "text": t})).unwrap();
+        }
+        s.execute("table.cellFill", &json!({"color": "#FFE08A", "cells": [[2, 0]]})).unwrap();
+        let tex = beamer(&s.doc().unwrap().doc, "deck").tex;
+        let start = tex.find("\\begin{tikzpicture}").unwrap();
+        let picture = &tex[start..start + tex[start..].find("\\end{tikzpicture}").unwrap()];
+        // Every cell painted, the header in another colour than the body; the cell's own shading.
+        let fills: Vec<&str> = picture.lines().filter(|l| l.starts_with("\\path[fill=")).map(|l| l.split(']').next().unwrap()).collect();
+        assert!(fills.len() >= 6, "a fill a cell: {fills:?}");
+        assert_ne!(fills[0], fills[2], "header and body differ");
+        assert!(picture.contains("red,255;green,224;blue,138"));
+        // Each cell's text is a node in the picture.
+        assert_eq!(picture.matches("\\node[").count(), 3);
+        assert!(picture.find("Head").unwrap() < picture.find("Body").unwrap());
     }
 }

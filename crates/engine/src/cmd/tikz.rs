@@ -210,24 +210,110 @@ fn shading(ctx: &Ctx, fill: &Fill, ph: Option<Rgba>, name: &str) -> Option<(Stri
     Some((options, fading))
 }
 
-/// A slide background `fill` (not a picture) as a TikZ picture of the whole `w`×`h` page, or `None`
-/// when it paints nothing a white page does not already show.
-pub(super) fn background(ctx: &Ctx, fill: &Fill, ph: Option<Rgba>, w: f64, h: f64, name: &str) -> Option<String> {
+/// Rectangle (x0, y0)–(x1, y1) painted with `fill`: the fading it needs (defined first, as
+/// `name`) and its `\\path` line; `None` when the fill paints nothing.
+pub(super) fn paint_rect(ctx: &Ctx, fill: &Fill, ph: Option<Rgba>, (x0, y0, x1, y1): (f64, f64, f64, f64), name: &str) -> Option<(String, String)> {
     let (options, fading) = match shading(ctx, fill, ph, name) {
         Some(s) => s,
         None => {
             let c = fill_color(ctx, fill, ph).filter(|c| c.a > 0)?;
-            if (c.r, c.g, c.b) == (255, 255, 255) {
-                return None;
-            }
             (format!("fill={}{}", color(c), opacity("fill opacity", c)), String::new())
         }
     };
-    let mut out = fading;
+    Some((fading, format!("\\path[{options}] ({},{}) rectangle ({},{});\n", n(x0), n(y0), n(x1), n(y1))))
+}
+
+/// A slide background `fill` (not a picture) as a TikZ picture of the whole `w`×`h` page, or `None`
+/// when it paints nothing a white page does not already show.
+pub(super) fn background(ctx: &Ctx, fill: &Fill, ph: Option<Rgba>, w: f64, h: f64, name: &str) -> Option<String> {
+    if matches!(fill, Fill::Solid { .. }) && fill_color(ctx, fill, ph).is_some_and(|c| (c.r, c.g, c.b, c.a) == (255, 255, 255, 255)) {
+        return None;
+    }
+    let (mut out, path) = paint_rect(ctx, fill, ph, (0.0, 0.0, w, h), name)?;
     let _ = writeln!(out, "\\begin{{tikzpicture}}[x=1bp,y=-1bp]");
-    let _ = writeln!(out, "\\path[{options}] (0,0) rectangle ({},{});", n(w), n(h));
+    out.push_str(&path);
     out.push_str("\\end{tikzpicture}\n");
     Some(out)
+}
+
+/// A table cell's text for [`table`].
+pub(super) struct TableText {
+    pub latex: String,
+    pub anchor: Option<deckcraft_model::text::Anchor>,
+    /// Left, right, top and bottom margins.
+    pub margins: [f64; 4],
+}
+
+/// A table drawn as the slide shows it, `cells` (rectangle, paint, borders) at DeckCraft's row
+/// heights: the fills behind it, each cell's fill, its borders, then each cell's `text` (one per
+/// cell) as a node in the cell. Fadings are named after `name`.
+pub(super) fn table(
+    ctx: &Ctx,
+    backgrounds: &[(Fill, Option<Rgba>)],
+    cells: &[deckcraft_render::TableCellView],
+    text: &[Option<TableText>],
+    name: &str,
+) -> String {
+    let all = cells.iter().map(|c| c.rect).reduce(|a, b| a.union(b)).unwrap_or_default();
+    let mut fadings = String::new();
+    let mut body = String::new();
+    let mut paint = |fill: &Fill, ph: Option<Rgba>, r: deckcraft_geom::Rect, name: String| {
+        if let Some((fading, path)) = paint_rect(ctx, fill, ph, (r.x0, r.y0, r.x1, r.y1), &name) {
+            fadings.push_str(&fading);
+            body.push_str(&path);
+        }
+    };
+    for (i, (fill, ph)) in backgrounds.iter().enumerate() {
+        paint(fill, *ph, all, format!("{name}bg{i}"));
+    }
+    for c in cells {
+        if let Some((fill, ph)) = &c.fill {
+            paint(fill, *ph, c.rect, format!("{name}r{}c{}", c.row, c.col));
+        }
+    }
+    for c in cells {
+        let r = c.rect;
+        let sides = [(r.x0, r.y0, r.x0, r.y1), (r.x1, r.y0, r.x1, r.y1), (r.x0, r.y0, r.x1, r.y0), (r.x0, r.y1, r.x1, r.y1)];
+        for (b, (ax, ay, bx, by)) in c.borders.iter().zip(sides) {
+            if let Some((col, width)) = b {
+                let _ = writeln!(
+                    body,
+                    "\\draw[draw={}, line width={}bp{}] ({},{}) -- ({},{});",
+                    color(*col),
+                    n(*width),
+                    opacity("draw opacity", *col),
+                    n(ax),
+                    n(ay),
+                    n(bx),
+                    n(by)
+                );
+            }
+        }
+    }
+    for (c, t) in cells.iter().zip(text) {
+        let Some(t) = t else { continue };
+        let [ml, mr, mt, mb] = t.margins;
+        let r = c.rect;
+        let (anchor, y) = match t.anchor {
+            Some(deckcraft_model::text::Anchor::Middle) => ("west", (r.y0 + r.y1) / 2.0),
+            Some(deckcraft_model::text::Anchor::Bottom) => ("south west", r.y1 - mb),
+            _ => ("north west", r.y0 + mt),
+        };
+        let _ = writeln!(
+            body,
+            "\\node[anchor={anchor}, inner sep=0pt, text width={}bp, align=left] at ({},{}) {{%\n{}}};",
+            n((r.width() - ml - mr).max(1.0)),
+            n(r.x0 + ml),
+            n(y),
+            t.latex.trim_end()
+        );
+    }
+    let mut out = fadings;
+    let _ = writeln!(out, "\\begin{{tikzpicture}}[x=1bp,y=-1bp]");
+    let _ = writeln!(out, "\\useasboundingbox ({},{}) rectangle ({},{});", n(all.x0), n(all.y0), n(all.x1), n(all.y1));
+    out.push_str(&body);
+    out.push_str("\\end{tikzpicture}\n");
+    out
 }
 
 /// `c` moved a share `k` of the way to grey level `to` (255: white, 0: black).

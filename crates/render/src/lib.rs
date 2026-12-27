@@ -60,6 +60,7 @@ pub use placed::{Placed, PlacedLink, PlacedShape, PlacedText, place_master_texts
 pub use table::cell_body as table_cell_body;
 pub use table::cell_rects as table_cell_rects;
 pub use table::row_heights as table_row_heights;
+pub use table::{CellView as TableCellView, table_cells};
 pub use transition::{SlideParts, composite_transition, render_transition};
 
 mod geometry;

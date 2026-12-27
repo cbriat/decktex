@@ -333,6 +333,50 @@ fn row_heights_with_def(rctx: &Ctx, style_def: Option<&TableStyleDef>, t: &Table
     out
 }
 
+/// A table cell as the drawing shows it, for exports that draw tables their own way.
+pub struct CellView {
+    pub row: usize,
+    pub col: usize,
+    /// Where it is in the table, in points (merged cells span their rows and columns).
+    pub rect: Rect,
+    /// Its paint (the cell's own fill, else the style's) with the placeholder colour it takes.
+    pub fill: Option<(Fill, Option<Rgba>)>,
+    /// Left, right, top and bottom borders: colour and width (explicit ones, else the style's).
+    pub borders: [Option<(Rgba, f64)>; 4],
+    /// Its text with the style's colour and weight, margins and anchor.
+    pub body: TextBody,
+}
+
+/// What a table draws, as the renderer resolves it: the fills behind the whole table (the style's
+/// background, then the table's own) and its visible cells in reading order.
+pub fn table_cells(rctx: &Ctx, t: &Table, fields: &dyn Fields) -> (Vec<(Fill, Option<Rgba>)>, Vec<CellView>) {
+    let style_def = resolve_style(rctx, t);
+    let rects = cell_rects(t, &row_heights_with_def(rctx, style_def, t, fields));
+    let style_bg = style_def.and_then(|d| d.background.as_ref()).and_then(|b| style_fill(rctx, b));
+    let backgrounds = style_bg.into_iter().chain(t.background.clone().map(|f| (f, None))).collect();
+    let cells = rects
+        .into_iter()
+        .filter_map(|(r, c, rect)| {
+            let cell = t.cell(r, c)?;
+            let lk = look_with_def(rctx, style_def, t, r, c);
+            let fill = match &cell.fill {
+                Some(f) => Some((f.clone(), None)),
+                None => lk.paint.clone().or_else(|| lk.fill.filter(|f| f.a > 0).map(|f| (Fill::solid(ColorRef::rgb(f)), None))),
+            };
+            let borders = std::array::from_fn(|i| match cell.borders.get(i).and_then(|b| b.as_ref()) {
+                Some(l) => {
+                    let col = l.fill.as_ref().and_then(|f| fill_color(rctx, f, None)).filter(|c| c.a > 0)?;
+                    Some((col, l.width.unwrap_or(1.0).max(0.25)))
+                }
+                None => lk.sides.get(i).copied().flatten().or(lk.border).filter(|b| b.0.a > 0 && b.1 > 0.0).map(|(c, w)| (c, w.max(0.25))),
+            });
+            let body = cell_body_with_def(rctx, style_def, t, r, c, cell);
+            Some(CellView { row: r, col: c, rect, fill, borders, body })
+        })
+        .collect();
+    (backgrounds, cells)
+}
+
 /// Cell rectangles in table-local space, honouring merges: (row, col, rect) for visible cells.
 /// `heights` are the drawn row heights ([`row_heights`]).
 pub fn cell_rects(t: &Table, heights: &[f64]) -> Vec<(usize, usize, Rect)> {
