@@ -46,7 +46,7 @@ pub(crate) fn shape_para(
     let mut numbers: Option<deckcraft_tex::numbers::EqNumbers> = None;
     // The deck's citation labels, worked out once if this paragraph cites.
     let mut cites: Option<deckcraft_model::bib::CiteLabels> = None;
-    for run in &para.runs {
+    for (ri, run) in para.runs.iter().enumerate() {
         let rp = resolve::run(ctx, shape, para, &run.props);
         let mut st = make_style(ctx, &rp, scale, opts.prompt_color);
         let t: String = match &run.kind {
@@ -97,6 +97,16 @@ pub(crate) fn shape_para(
                     eq.tag = Some(Box::new(tag));
                 }
                 st.equation = Some(eq);
+                "\u{FFFC}".into()
+            }
+            // A footnote: its number on the slide, raised, one object in the line.
+            RunKind::Footnote { .. } => {
+                let sans = deckcraft_tex::is_sans_family(&resolve::font_family(ctx, &rp));
+                let n = deckcraft_model::footnote::number(ctx.pres, shape.id, pi, ri).map_or_else(|| "?".to_owned(), |n| n.to_string());
+                let mut r =
+                    super::style::EqObject::new(ctx, &format!("\\text{{\\textsuperscript{{{n}}}}}"), false, rp.size.unwrap_or(18.0), scale, sans);
+                r.kind = crate::EquationKind::Ref;
+                st.equation = Some(r);
                 "\u{FFFC}".into()
             }
             // A citation: its label in the deck's style, typeset as text, one object in the line.

@@ -25,6 +25,7 @@ mod date_time;
 mod export;
 mod find;
 mod font;
+mod footnote;
 mod grid_options;
 mod header_footer;
 mod hyperlink;
@@ -186,6 +187,7 @@ pub(crate) const FORMS: &[(&str, FormSpec)] = &[
     ("bullets", FormSpec::new(bullets::open, bullets::finish, true)),
     ("language", FormSpec::new(language::open, language::finish, true)),
     ("cite", FormSpec::new(cite::open, cite::finish, true)),
+    ("footnote", FormSpec::new(footnote::open, footnote::finish, true)),
     ("dateTime", FormSpec::new(date_time::open, date_time::finish, true)),
     ("replaceFonts", FormSpec::new(replace_fonts::open, replace_fonts::finish, true)),
     ("symbol", FormSpec { action: Some(symbol::action), ..FormSpec::new(symbol::open, symbol::finish, false) }),

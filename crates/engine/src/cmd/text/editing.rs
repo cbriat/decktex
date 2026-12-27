@@ -98,7 +98,7 @@ pub(crate) fn insert_text(s: &mut Session, text: &str, props: Option<RunProps>) 
     // `\ref{…}` or `\eqref{…}`, a reference to an equation's number, and one that closes
     // `\cite{…}`, `\citep{…}` or `\citet{…}`, a citation.
     if (text == "$" && crate::cmd::latex::dollar_to_equation(s)?)
-        || (text == "}" && (crate::cmd::latex::ref_to_reference(s)? || crate::cmd::latex::cite_to_citation(s)?))
+        || (text == "}" && (crate::cmd::latex::ref_to_reference(s)? || crate::cmd::latex::cite_to_citation(s)? || crate::cmd::footnote::typed(s)?))
     {
         let pos = s.doc()?.selection.text.as_ref().map_or(pos, |t| t.caret);
         return Ok(json!({"caret": [pos.0, pos.1]}));

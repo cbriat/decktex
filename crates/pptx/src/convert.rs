@@ -818,6 +818,7 @@ fn run_to(r: &dm_text::Run) -> cd_text::Run {
             dm_text::RunKind::Ref { label, paren: false } => format!("\\ref{{{label}}}"),
             dm_text::RunKind::Ref { label, paren: true } => format!("\\eqref{{{label}}}"),
             dm_text::RunKind::Cite { keys, textual } => format!("\\cite{}{{{}}}", if *textual { "t" } else { "p" }, keys.join(",")),
+            dm_text::RunKind::Footnote { text } => format!("\\footnote{{{text}}}"),
             _ => r.text.clone(),
         },
         props: run_props_to(&r.props),
@@ -827,7 +828,9 @@ fn run_to(r: &dm_text::Run) -> cd_text::Run {
             dm_text::RunKind::Field { field } => cd_text::RunKind::Field { field: field.clone() },
             dm_text::RunKind::Math { omml } => cd_text::RunKind::Math { omml: omml.clone() },
             // PowerPoint has no LaTeX equations: they are written as their source text.
-            dm_text::RunKind::Equation { .. } | dm_text::RunKind::Ref { .. } | dm_text::RunKind::Cite { .. } => cd_text::RunKind::Text,
+            dm_text::RunKind::Equation { .. } | dm_text::RunKind::Ref { .. } | dm_text::RunKind::Cite { .. } | dm_text::RunKind::Footnote { .. } => {
+                cd_text::RunKind::Text
+            }
         },
     }
 }

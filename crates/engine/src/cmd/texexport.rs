@@ -82,6 +82,8 @@ struct Writer<'a> {
     blocks: Vec<(&'static str, deckcraft_model::Rgba, deckcraft_model::Rgba)>,
     /// The first block's title size, in points.
     block_title_size: Option<f64>,
+    /// The footnotes met on the slide being written, in order (their texts as LaTeX).
+    footnotes: RefCell<Vec<String>>,
 }
 
 impl Writer<'_> {
@@ -261,6 +263,21 @@ fn references_frame(doc: &Presentation) -> String {
     out
 }
 
+/// LaTeX text typed by the user, with each `%`, `#` and `&` not already escaped escaped, so that
+/// it cannot comment out or break the line it goes in.
+fn latex_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut prev = ' ';
+    for c in text.chars() {
+        if matches!(c, '%' | '#' | '&') && prev != '\\' {
+            out.push('\\');
+        }
+        out.push(c);
+        prev = c;
+    }
+    out
+}
+
 /// `i` as letters for a macro name: A…Z, AA, AB…
 fn letters(i: usize) -> String {
     let mut i = i;
@@ -367,6 +384,7 @@ pub fn beamer(doc: &Presentation, stem: &str) -> TexExport {
         fonts: RefCell::new(Vec::new()),
         blocks: Vec::new(),
         block_title_size: None,
+        footnotes: RefCell::new(Vec::new()),
     };
     // The frames first: they gather the typefaces and backdrops the preamble defines.
     let mut frames = String::new();
@@ -398,7 +416,12 @@ pub fn beamer(doc: &Presentation, stem: &str) -> TexExport {
                 "% Its animations are written as steps: what shows after each click (effects, durations and delays\n% have no beamer counterpart).\n",
             );
         }
+        out.footnotes.borrow_mut().clear();
         frame(&mut frames, &mut out, &mut backdrops, slide);
+        // The slide's footnotes at the frame's foot, numbered as its marks are.
+        for (n, text) in out.footnotes.borrow().iter().enumerate() {
+            let _ = writeln!(frames, "\\footnotetext[{}]{{{text}}}", n + 1);
+        }
         // Beamer makes as many steps as its specifications name; a last step where something only
         // leaves names none, so the slide's step count is named once.
         if out.plan.steps > 1 {
@@ -445,6 +468,10 @@ pub fn beamer(doc: &Presentation, stem: &str) -> TexExport {
     }
     tex.push_str("\\setlength{\\parindent}{0pt}\n");
     tex.push_str(&blocks_preamble(&out.blocks, out.block_title_size));
+    if doc.slides.iter().any(|sl| !deckcraft_model::footnote::of_slide(sl).is_empty()) {
+        let size = deckcraft_model::footnote::SIZE;
+        let _ = writeln!(tex, "\\setbeamerfont{{footnote}}{{size=\\fontsize{{{}}}{{{}}}\\selectfont}}", round(size), round(size * 1.2));
+    }
     for (i, (body, label)) in backdrops.iter().enumerate() {
         let _ = writeln!(tex, "% What shows behind the slides of {label}: change it here for all of them.");
         let _ = write!(tex, "\\newcommand{{\\dcbackdrop{}}}{{%\n{body}}}\n", letters(i));
@@ -975,6 +1002,14 @@ fn runs_tex(w: &Writer, ctx: &Ctx, shape: &Shape, p: &Paragraph, para_size: f64,
             }
             RunKind::Ref { label, paren } => {
                 let _ = write!(out, "\\{}{{{label}}}", if *paren { "eqref" } else { "ref" });
+            }
+            // A footnote's number here, its text at the frame's foot (`\\footnote` in a placed
+            // block would set it at the block's foot).
+            RunKind::Footnote { text } => {
+                let mut notes = w.footnotes.borrow_mut();
+                // Its text is LaTeX, as typed in `\\footnote{…}`; a bare %, # or & is escaped.
+                notes.push(latex_text(text));
+                let _ = write!(out, "\\footnotemark[{}]", notes.len());
             }
             RunKind::Cite { keys, textual } => {
                 let _ = write!(out, "\\cite{}{{{}}}", if *textual { "t" } else { "p" }, keys.join(","));

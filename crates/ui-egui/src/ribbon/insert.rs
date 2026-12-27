@@ -238,6 +238,7 @@ pub(crate) fn insert(app: &mut SlideApp, row: &mut RibbonRow<'_>) {
         }
         Button::command("cite.insert").label(tl!("Citation")).icon(Icon::Link.id()).arrangement(Arrangement::Stacked).show(ui);
         Button::command("cite.references").label(tl!("References")).icon(Icon::TextBox.id()).arrangement(Arrangement::Stacked).show(ui);
+        Button::command("footnote.insert").label(tl!("Footnote")).icon(Icon::Comment.id()).arrangement(Arrangement::Stacked).show(ui);
         let numeric =
             app.session.active().and_then(|d| d.doc.latex.as_ref()).is_some_and(|l| l.cite_style == deckcraft_model::bib::CiteStyle::Numeric);
         let next = if numeric { "authorYear" } else { "numeric" };

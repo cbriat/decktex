@@ -606,6 +606,12 @@ pub enum RunKind {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         textual: bool,
     },
+    /// A footnote, as LaTeX's `\footnote{text}`: a raised number in the line (the slide's
+    /// footnotes are numbered in reading order) and `text` at the foot of the slide
+    /// ([`crate::footnote`]).
+    Footnote {
+        text: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -642,7 +648,7 @@ impl Run {
             RunKind::Break => "\u{b}",
             // An equation is one object in the line, whatever its source.
             // An equation (LaTeX or imported Office math) and a reference are one object in the line.
-            RunKind::Equation { .. } | RunKind::Ref { .. } | RunKind::Cite { .. } | RunKind::Math { .. } => "\u{FFFC}",
+            RunKind::Equation { .. } | RunKind::Ref { .. } | RunKind::Cite { .. } | RunKind::Footnote { .. } | RunKind::Math { .. } => "\u{FFFC}",
             _ => &self.text,
         }
     }

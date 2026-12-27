@@ -83,6 +83,9 @@ pub fn place_slide_with(pres: &Presentation, index: usize, opts: &crate::RenderO
     for s in &slide.shapes {
         place(&mut out, &rctx, &fields, s, Affine::IDENTITY, 0, None, true);
     }
+    for s in &deckcraft_model::footnote::foot(&rctx, slide) {
+        place(&mut out, &rctx, &fields, s, Affine::IDENTITY, 0, None, false);
+    }
     out
 }
 

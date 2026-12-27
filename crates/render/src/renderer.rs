@@ -179,6 +179,10 @@ impl Renderer {
             for s in &slide.shapes {
                 self.shape(&mut ctx, &f, &rctx, s, view, 0);
             }
+            // Its footnotes, at its foot.
+            for s in &deckcraft_model::footnote::foot(&rctx, slide) {
+                self.shape(&mut ctx, &f, &rctx, s, view, 0);
+            }
         }
         self.finish(ctx, w, h)
     }
@@ -198,6 +202,9 @@ impl Renderer {
                     let (fill, ph) = resolve::background(&rctx, Some(slide));
                     self.bg = Some((fill, ph, view));
                     for s in &slide.shapes {
+                        self.shape(&mut ctx, &f, &rctx, s, view, 0);
+                    }
+                    for s in &deckcraft_model::footnote::foot(&rctx, slide) {
                         self.shape(&mut ctx, &f, &rctx, s, view, 0);
                     }
                 }
