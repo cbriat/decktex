@@ -13,6 +13,8 @@ use serde_json::Value;
 use crate::Result;
 use crate::cmd::{bad, slide::find_layout};
 
+mod eeci;
+
 /// One slide of a starter: a layout, a title, text for each non-title placeholder in order, and
 /// optional speaker notes.
 pub struct SlideSeed {
@@ -28,6 +30,9 @@ pub struct Starter {
     pub summary: &'static str,
     pub theme: &'static str,
     pub slides: &'static [SlideSeed],
+    /// Its own master styles and layouts, given to the new deck before its slides (`None`: the
+    /// theme's default layouts).
+    pub design: Option<fn(&mut Presentation, Size) -> Result<()>>,
 }
 
 const fn seed(layout: &'static str, title: &'static str, bodies: &'static [&'static str], notes: &'static str) -> SlideSeed {
@@ -36,6 +41,7 @@ const fn seed(layout: &'static str, title: &'static str, bodies: &'static [&'sta
 
 const STARTERS: &[Starter] = &[
     Starter {
+        design: None,
         name: "Briefing",
         summary: "A weekly check-in: what changed, what's stuck, and who does the next thing",
         theme: "Harbor",
@@ -61,6 +67,7 @@ const STARTERS: &[Starter] = &[
         ],
     },
     Starter {
+        design: None,
         name: "Lesson",
         summary: "A short class that ends with the learner explaining the idea",
         theme: "Meadow",
@@ -83,6 +90,7 @@ const STARTERS: &[Starter] = &[
         ],
     },
     Starter {
+        design: None,
         name: "Pitch",
         summary: "A ten-minute conversation about one promise, not a tour of features",
         theme: "Ember",
@@ -112,6 +120,7 @@ const STARTERS: &[Starter] = &[
         ],
     },
     Starter {
+        design: None,
         name: "Field Notes",
         summary: "What an outing set out to see, and what it actually found",
         theme: "Coral Reef",
@@ -132,6 +141,7 @@ const STARTERS: &[Starter] = &[
         ],
     },
     Starter {
+        design: None,
         name: "Quarterly",
         summary: "A report meant to be read aloud in half an hour",
         theme: "Paper",
@@ -149,6 +159,7 @@ const STARTERS: &[Starter] = &[
         ],
     },
     Starter {
+        design: None,
         name: "Evening Talk",
         summary: "A public talk the audience can check on the way home",
         theme: "Nocturne",
@@ -163,6 +174,19 @@ const STARTERS: &[Starter] = &[
                 "",
             ),
             seed("title", "Walk home", &["Count the lamps you can see from your pillow"], ""),
+        ],
+    },
+    Starter {
+        design: Some(eeci::apply),
+        name: "EECI",
+        summary: "A lecture: a title and subtitle over a thin bar on each slide, and a main window for the content",
+        theme: "EECI",
+        slides: &[
+            seed("title", "Course title", &["Lecture, place and date"], ""),
+            seed("titleAndContent", "A slide title", &["Its subtitle", "A first point\n\tA detail\nA second point"], ""),
+            seed("titleOnly", "A slide with free placement", &["Pictures, equations and diagrams go anywhere under the bar"], ""),
+            seed("twoContent", "Two windows", &["Side by side", "On the left", "On the right"], ""),
+            seed("sectionHeader", "The next part", &["What it covers"], ""),
         ],
     },
 ];
@@ -212,6 +236,9 @@ pub fn build(name: &str, size: Size) -> Result<Presentation> {
         .find(|t| t.name.eq_ignore_ascii_case(starter.theme))
         .ok_or_else(|| bad("file.new", format!("template `{}` names a missing theme `{}`", starter.name, starter.theme)))?;
     let mut doc = defaults::blank_presentation(size, theme, false);
+    if let Some(design) = starter.design {
+        design(&mut doc, size)?;
+    }
     for seed in starter.slides {
         let key = Value::String(seed.layout.to_string());
         let layout = find_layout(&doc, &key, 0)
@@ -333,5 +360,29 @@ mod tests {
             assert_eq!(after.title(), before.title());
         }
         assert!(back.slides[3].shapes.iter().any(|sh| sh.text.as_ref().is_some_and(|t| t.text().contains("bedroom"))));
+    }
+
+    #[test]
+    fn eeci_slides_put_the_title_and_subtitle_over_the_bar_and_the_window_under_it() {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({"template": "EECI"})).unwrap();
+        let doc = &s.active().unwrap().doc;
+        let master = &doc.masters[0];
+        let content = master.layouts.iter().find(|l| l.kind == deckcraft_model::LayoutType::TitleAndContent).unwrap();
+        let top = |kind: deckcraft_model::PhType, idx: u32| {
+            let x = content.shapes.iter().find(|s| s.ph.as_ref().is_some_and(|p| p.kind == kind && p.idx == idx)).and_then(|s| s.xfrm).unwrap();
+            (x.y, x.y + x.h)
+        };
+        let bar = content.shapes.iter().find(|s| s.ph.is_none()).and_then(|s| s.xfrm).unwrap();
+        let (title, subtitle, window) =
+            (top(deckcraft_model::PhType::Title, 0), top(deckcraft_model::PhType::Body, 13), top(deckcraft_model::PhType::Obj, 1));
+        assert!(title.1 <= subtitle.0 && subtitle.1 <= bar.y && bar.y <= window.0, "title, subtitle, bar, window from the top");
+        assert!(bar.w >= doc.slide_size.width - 0.5, "the bar crosses the slide");
+        // A content slide fills the header's subtitle and the window, and shows the bar behind them.
+        let slide = &doc.slides[1];
+        let texts: Vec<String> = slide.shapes.iter().filter_map(|s| s.text.as_ref()).map(|t| t.text()).collect();
+        assert!(texts.iter().any(|t| t == "Its subtitle") && texts.iter().any(|t| t.contains("A first point")), "{texts:?}");
+        let tex = crate::cmd::texexport::beamer(doc, "deck").tex;
+        assert!(tex.contains("% Bar (drawing)"), "the bar is among the graphics behind the slides");
     }
 }

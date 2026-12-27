@@ -254,6 +254,13 @@ pub fn builtin_themes() -> Vec<Theme> {
             "Roboto",
             "Roboto",
         ),
+        // DeckTeX's lecture design (the EECI course slides): deep and light blues on white.
+        t(
+            "EECI",
+            scheme("EECI", ["000000", "FFFFFF", "535353", "EDEDED", "004696", "0096CB", "40B0D8", "80CBE5", "BFE5F2", "D9EFF7", "0096CB", "004696"]),
+            "Franklin Gothic Medium",
+            "Franklin Gothic Book",
+        ),
     ]
 }
 
