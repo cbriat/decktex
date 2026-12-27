@@ -220,8 +220,9 @@ fn app_icon() -> Option<egui::IconData> {
     // The window icon follows the compiled channel, so a Nightly window is not the stable icon.
     #[cfg(deckcraft_nightly_v1)]
     let png: &[u8] = include_bytes!("../../../assets/app-icon/deckcraft-nightly.png");
+    // The icon chosen in Settings ▸ App icon: macOS's Dock takes the one the launch sets.
     #[cfg(not(deckcraft_nightly_v1))]
-    let png: &[u8] = include_bytes!("../../../assets/app-icon/hicolor/256x256/apps/ai.storyteller.deckcraft.png");
+    let png: &[u8] = deckcraft_ui_egui::app_icon::png(deckcraft_ui_egui::app_icon::saved(app_dirs::config_dir().as_deref()));
     eframe::icon_data::from_png_bytes(png).map_err(|e| log::warn!("app icon: {e}")).ok()
 }
 

@@ -11,6 +11,9 @@ use crate::SlideApp;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// DeckTeX does not update itself yet: its builds are unsigned, and the updater is untested with
+/// them. Help ▸ Check for Updates says where its releases are.
+const DECKTEX_UPDATES: &str = "DeckTeX's new versions are on https://github.com/cbriat/decktex/releases";
 const NIGHTLY_UPDATES: &str = "DeckCraft Nightly is updated by ArtCraft Launcher";
 const FLATPAK_UPDATES: &str = "Update DeckCraft using your software manager or run flatpak update outside the sandbox. For a standalone .flatpak bundle without an update remote, download the newer bundle and install it outside the sandbox with flatpak install --user --reinstall <new-file.flatpak>.";
 
@@ -32,7 +35,9 @@ impl Default for Runtime {
 impl Runtime {
     /// Sample the install policy once, before constructing any self-update services.
     fn new(stable_services: bool, flatpak: bool) -> Self {
-        let updater = if flatpak {
+        let updater = if !cfg!(test) {
+            Err(DECKTEX_UPDATES)
+        } else if flatpak {
             Err(FLATPAK_UPDATES)
         } else if !stable_services {
             Err(NIGHTLY_UPDATES)

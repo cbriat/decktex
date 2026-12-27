@@ -194,6 +194,7 @@ impl SlideApp {
             hide_about_community_link: false,
             show: None,
             window_restore: None,
+            shown_icon: None,
             anim_preview: None,
             reuse_target: None,
             media: media::MediaHost::new(audio_out),
@@ -515,6 +516,11 @@ impl SlideApp {
             ctx.request_repaint();
         }
         self.place_show_windows(&ctx);
+        // The app icon chosen in Settings, sent to the window when it changes.
+        if self.shown_icon.as_deref() != Some(self.ui.app_icon.as_str()) {
+            crate::app_icon::apply(&ctx, &self.ui.app_icon);
+            self.shown_icon = Some(self.ui.app_icon.clone());
+        }
         let show_page = self.show.is_some();
         let page_kind = match (self.show.as_ref(), self.session.active()) {
             (Some(show), Some(doc)) => show.page_kind(&doc.doc, self.services.presenter.is_some()),

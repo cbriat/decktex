@@ -12,9 +12,14 @@ macro_rules! tl {
     };
 }
 
-/// DeckCraft's identity for the update prompt and installed application menu.
+/// DeckTeX's identity for the update prompt and installed application menu: its own name and
+/// repository, never DeckCraft's (whose releases would replace DeckTeX).
 #[cfg(not(target_arch = "wasm32"))]
 pub const UPDATE_APP: craft::update::app::App = craft::update::app::App {
+    name: "DeckTeX",
+    tagline: "Slides with LaTeX inside",
+    repo: "cbriat/decktex",
+    developer: "Corentin Briat",
     icon_png: Some(include_bytes!("../../../assets/app-icon/hicolor/128x128/apps/ai.storyteller.deckcraft.png")),
     accent: Some([0xf0, 0x7a, 0x1e]),
     ..craft::update::suite::DECKCRAFT
@@ -23,6 +28,7 @@ pub const UPDATE_APP: craft::update::app::App = craft::update::app::App {
 /// Agents in the open window through the ArtCraft Launcher's switch (desktop).
 #[cfg(not(target_arch = "wasm32"))]
 pub mod agents;
+pub mod app_icon;
 pub mod backstage;
 pub mod canvas;
 pub mod confined_files;
@@ -237,6 +243,8 @@ pub struct SlideApp {
     pub(crate) hide_about_community_link: bool,
     /// The running slide show.
     pub show: Option<show::Show>,
+    /// The app icon the window shows (see [`app_icon`]), once sent.
+    pub(crate) shown_icon: Option<String>,
     /// Where the main window goes back to after a show moved it to another display (outer rect in
     /// points), and until when that move is tried.
     pub(crate) window_restore: Option<(egui::Rect, f64)>,

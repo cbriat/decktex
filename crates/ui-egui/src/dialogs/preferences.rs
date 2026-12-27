@@ -46,6 +46,8 @@ pub(crate) struct PrefDraft {
     /// Interface language: [`crate::i18n::AUTO`] or a language code. Cancel writes back the saved
     /// value as it was, even a code this build doesn't offer (`UiState::sanitized` keeps it).
     language: String,
+    /// The app icon: a key of [`crate::app_icon::ICONS`].
+    app_icon: String,
 }
 
 // One order serves the form, automation and both directions of the flags transaction.
@@ -97,6 +99,7 @@ pub(crate) fn of(app: &SlideApp) -> PrefDraft {
         ac_ordinals: prefs.ac_ordinals,
         ac_lists: prefs.ac_lists,
         language: app.ui.language.clone(),
+        app_icon: app.ui.app_icon.clone(),
     }
 }
 
@@ -115,6 +118,10 @@ pub(crate) fn write(app: &mut SlideApp, draft: &PrefDraft) {
     // build has, and Cancel restores the saved one even when this build doesn't offer it.
     if app.ui.language != draft.language {
         app.ui.language.clone_from(&draft.language);
+    }
+    // The window takes the icon on its next pass (`SlideApp::shown_icon`).
+    if app.ui.app_icon != draft.app_icon {
+        app.ui.app_icon = crate::app_icon::normalize(&draft.app_icon).unwrap_or(crate::app_icon::DEFAULT).into();
     }
     let prefs = &mut app.session.prefs;
     macro_rules! assign {
@@ -287,6 +294,19 @@ impl PreferencesModel for PreferencesDialog {
                 RowSpec::new("dark", tl!("Dark appearance"), RowKind::Bool(d.dark)),
                 RowSpec::new("uiScale", tl!("Interface size"), RowKind::Custom),
                 RowSpec::new("language", tl!("Interface language"), RowKind::choice(language, languages)),
+                RowSpec::new(
+                    "appIcon",
+                    tl!("App icon"),
+                    RowKind::choice(
+                        crate::app_icon::normalize(&d.app_icon).unwrap_or(crate::app_icon::DEFAULT),
+                        crate::app_icon::ICONS.iter().map(|(key, label)| Entry::new(*key, tl!(*label))).collect(),
+                    ),
+                )
+                .help(if cfg!(target_os = "macos") {
+                    tl!("The Dock shows it from the next start; Finder keeps the deck of slides.")
+                } else {
+                    tl!("The window and taskbar show it; the installed app keeps the deck of slides.")
+                }),
                 RowSpec::new(
                     "units",
                     tl!("Measurement units"),
@@ -507,6 +527,8 @@ impl StackDialog for PreferencesDialog {
         let value = if field == "language" {
             let code = value.as_str().and_then(crate::i18n::normalize_pref).ok_or_else(|| FieldRefusal::Rejects(&value).message(field))?;
             json!(code)
+        } else if field == "appIcon" {
+            json!(value.as_str().and_then(crate::app_icon::normalize).ok_or_else(|| FieldRefusal::Rejects(&value).message(field))?)
         } else {
             value
         };

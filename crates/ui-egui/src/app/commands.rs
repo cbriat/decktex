@@ -313,6 +313,17 @@ impl SlideApp {
                 self.palette_open = true;
             }
             "app.preferences" => self.open_dialog("preferences", p.clone()),
+            "app.icon" => {
+                if let Some(v) = p.get("icon") {
+                    let key = v.as_str().and_then(crate::app_icon::normalize).ok_or_else(|| {
+                        let offered: Vec<&str> = crate::app_icon::ICONS.iter().map(|(k, _)| *k).collect();
+                        format!("`icon` must be one of {}", offered.join(", "))
+                    })?;
+                    self.ui.app_icon = key.to_owned();
+                }
+                let available: Vec<&str> = crate::app_icon::ICONS.iter().map(|(k, _)| *k).collect();
+                return Ok(json!({"icon": self.ui.app_icon, "available": available}));
+            }
             "app.language" => {
                 if let Some(v) = p.get("language") {
                     let code = v.as_str().and_then(i18n::normalize_pref).ok_or_else(|| {

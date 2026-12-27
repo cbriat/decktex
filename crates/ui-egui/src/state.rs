@@ -88,6 +88,8 @@ pub struct UiState {
     pub qat: Vec<qat::QatItem>,
     /// Interface language: [`crate::i18n::AUTO`] (follow the system) or a language code (`de`).
     pub language: String,
+    /// The app icon: a key of [`crate::app_icon::ICONS`].
+    pub app_icon: String,
 }
 
 impl Default for UiState {
@@ -120,6 +122,7 @@ impl Default for UiState {
             comment_focus: None,
             qat: qat::defaults(),
             language: crate::i18n::AUTO.into(),
+            app_icon: crate::app_icon::DEFAULT.into(),
         }
     }
 }
@@ -168,6 +171,7 @@ impl UiState {
             None if crate::i18n::well_formed_code(&self.language) => self.language.to_ascii_lowercase(),
             None => crate::i18n::AUTO.into(),
         };
+        self.app_icon = crate::app_icon::normalize(&self.app_icon).unwrap_or(crate::app_icon::DEFAULT).into();
         self.recent.retain(|p| !p.is_empty() && p.len() <= 4096 && !p.contains('\0'));
         self.recent.dedup();
         self.recent.truncate(RECENT_MAX);
