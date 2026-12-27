@@ -14,7 +14,7 @@ fn about_info(show_community: bool) -> AboutInfo {
             tl!("Slides with LaTeX inside, in pure Rust. Based on DeckCraft by the ArtCraft team."),
             tl!("An open-source, clean-room project. Not affiliated with Microsoft or with the ArtCraft team.")
         ),
-        build_version(),
+        deckcraft_engine::product::version_with_base(&build_version()),
     )
     .mark(AboutImage::svg(crate::flavor::app_name(), include_bytes!("../../../../assets/app-icon/deckcraft-mark.svg")));
     let info = if show_community { info.community(AboutLink::new(tl!("Report an issue or suggest a feature"), links::ISSUES)) } else { info };
@@ -22,9 +22,9 @@ fn about_info(show_community: bool) -> AboutInfo {
         .built_with(tl!("MIT OR Apache-2.0 · DeckTeX changes © 2026 Corentin Briat · DeckCraft © 2026 ArtCraft Team and the DeckCraft contributors"))
 }
 
-/// "Version X.Y.Z", with the build of [`build_version`].
+/// "Version 0.1.0 (based on DeckCraft X.Y.Z)", DeckCraft's with the build of [`build_version`].
 pub fn version_line() -> String {
-    format!("Version {}", build_version())
+    format!("Version {}", deckcraft_engine::product::version_with_base(&build_version()))
 }
 
 /// "X.Y.Z" plus, for release builds, the short commit and build date. The version comes from

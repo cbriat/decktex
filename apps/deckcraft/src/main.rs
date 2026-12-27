@@ -354,12 +354,18 @@ fn main() -> eframe::Result {
             return Ok(());
         }
         Startup::Version => {
-            println!("deckcraft {}", env!("CARGO_PKG_VERSION"));
+            println!("{} {}", deckcraft_engine::product::NAME, deckcraft_engine::product::version_with_base(env!("CARGO_PKG_VERSION")));
             return Ok(());
         }
         Startup::Run { control, files, sample, show } => (control, files, sample, show),
     };
-    log::info!("DeckCraft {} ({} {})", deckcraft_ui_egui::flavor::version(), std::env::consts::OS, std::env::consts::ARCH);
+    log::info!(
+        "{} {} ({} {})",
+        deckcraft_engine::product::NAME,
+        deckcraft_engine::product::version_with_base(deckcraft_ui_egui::flavor::version()),
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    );
 
     // The log file lives under the settings directory; opened after the arguments, so `--help` and
     // `--version` leave no file behind. Records logged until now are written to it first.
