@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/app-icon/hicolor/256x256/apps/ai.storyteller.deckcraft.png" width="128" height="128" alt="DeckTeX icon: a deck of slides, the front one showing the LaTeX logo">
+</p>
+
 <h1 align="center">DeckTeX</h1>
 
 <p align="center">
