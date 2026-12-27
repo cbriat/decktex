@@ -409,6 +409,15 @@ fn overlays(app: &mut SlideApp, ui: &mut Ui) {
     if step.clicks > 0 {
         let _ = app.run("overlay.stepByStep", json!({"on": !items}));
     }
+    let only = ToggleButton::new(tl!("No Room When Hidden"), Bind::given(mark.only))
+        .icon(Icon::HideSlide.id())
+        .arrangement(Arrangement::Stacked)
+        .enabled(enabled)
+        .tooltip(tl!("While hidden, the selected paragraphs take no room and what follows moves up, as \\only in beamer; otherwise they keep their room, as \\uncover"))
+        .show(ui);
+    if only.clicks > 0 {
+        let _ = app.run("overlay.set", json!({"only": !mark.only}));
+    }
     Stack::new().show(ui, |ui, _| {
         let mut field = Field::new(tl!("Steps")).id_salt("overlaySteps").show(ui, |ui, _| {
             TextField::new(tl!("Steps"), Bind::given(mark.spec.clone()))
@@ -423,6 +432,23 @@ fn overlays(app: &mut SlideApp, ui: &mut Ui) {
         });
         if let Some(spec) = field.settle(|_, value| value.take()).flatten()
             && let Err(error) = app.run("overlay.set", json!({"spec": spec}))
+        {
+            app.set_status(error);
+        }
+        let mut field = Field::new(tl!("Alert")).id_salt("overlayAlert").show(ui, |ui, _| {
+            TextField::new(tl!("Alert"), Bind::given(mark.alert.clone()))
+                .placeholder(tl!("e.g. 2"))
+                .width_chars(8)
+                .mono()
+                .enabled(enabled)
+                .tooltip(tl!("Steps on which the selection shows in the alert colour, as \\alert<2> in beamer"))
+                .show(ui)
+                .events
+                .committed()
+                .cloned()
+        });
+        if let Some(spec) = field.settle(|_, value| value.take()).flatten()
+            && let Err(error) = app.run("overlay.alert", json!({"spec": spec}))
         {
             app.set_status(error);
         }

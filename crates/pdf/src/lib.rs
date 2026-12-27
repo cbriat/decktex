@@ -593,7 +593,9 @@ impl Exporter<'_> {
                 // Covered text is not on the page: it is not in the search layer either.
                 if let Some(states) = &states {
                     let shown = states(pt.shape);
-                    if !shown.visible {
+                    // Hidden, or laid out afresh with a paragraph taking no room: the text layer, placed
+                    // without the step, would not match the picture.
+                    if !shown.visible || shown.paras.iter().any(|(_, p)| p.collapse) {
                         continue;
                     }
                     let hidden: Vec<usize> = shown.paras.iter().filter(|(_, p)| !p.visible).map(|(i, _)| *i).collect();

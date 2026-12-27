@@ -17,6 +17,8 @@ pub struct ShapeState {
     pub text_desaturation: f64,
     /// Per-paragraph states of by-paragraph text builds (paragraph index, state).
     pub paras: Vec<(usize, ParaState)>,
+    /// Text colour override (overlay alerts).
+    pub ink: Option<Rgba>,
 }
 
 impl Default for ShapeState {
@@ -31,6 +33,7 @@ impl Default for ShapeState {
             tint: None,
             text_desaturation: 0.0,
             paras: vec![],
+            ink: None,
         }
     }
 }
@@ -47,6 +50,7 @@ impl From<deckcraft_anim::AnimState> for ShapeState {
             tint: state.tint,
             text_desaturation: state.text_desaturation,
             paras: Vec::new(),
+            ink: state.ink,
         }
     }
 }
@@ -59,11 +63,15 @@ pub struct ParaState {
     /// Translation in shape-local points.
     pub offset: Vec2,
     pub text_desaturation: f64,
+    /// Text colour override (overlay alerts).
+    pub ink: Option<Rgba>,
+    /// Hidden and taking no room (beamer's `\only`).
+    pub collapse: bool,
 }
 
 impl Default for ParaState {
     fn default() -> Self {
-        ParaState { visible: true, opacity: 1.0, offset: Vec2::ZERO, text_desaturation: 0.0 }
+        ParaState { visible: true, opacity: 1.0, offset: Vec2::ZERO, text_desaturation: 0.0, ink: None, collapse: false }
     }
 }
 
@@ -74,6 +82,8 @@ impl From<deckcraft_anim::AnimState> for ParaState {
             opacity: state.opacity,
             offset: Vec2::new(state.offset_x, state.offset_y),
             text_desaturation: state.text_desaturation,
+            ink: state.ink,
+            collapse: state.collapse,
         }
     }
 }

@@ -45,26 +45,36 @@ fn tags(ui: &Ui, doc: &deckcraft_model::Presentation, i: usize) -> Arc<Tags> {
         let placed = deckcraft_render::place_slide_with(doc, i, &deckcraft_render::RenderOpts::default());
         let rctx = Ctx::for_slide(doc, slide);
         let mut last: Option<(deckcraft_model::ShapeId, Vec<Range>)> = None;
-        for item in &plan.items {
+        // Alerts are tagged `!2` beside the steps tag of the same place.
+        let alerts = plan.alerts.iter().map(|a| (a, true));
+        for (item, alert) in plan.items.iter().map(|i| (i, false)).chain(alerts) {
+            let only = !alert && item.paragraph.is_some_and(|p| plan.collapsing.contains(&(item.shape, p)));
+            let text_of = |ranges: &[Range]| match (alert, only) {
+                (true, _) => format!("!{}", label(ranges)),
+                (false, true) => format!("{} only", label(ranges)),
+                (false, false) => label(ranges),
+            };
             let Some(shape) = slide.shape(item.shape) else { continue };
             match item.paragraph {
                 None => {
                     if let Some(rctx) = &rctx {
                         let x = resolve::xfrm(rctx, shape);
-                        out.push((label(&item.ranges), Point::new(x.x, x.y + 8.0)));
+                        out.push((text_of(&item.ranges), Point::new(x.x, x.y + if alert { 24.0 } else { 8.0 })));
                     }
                     last = None;
                 }
                 Some(p) => {
                     // A run of paragraphs on the same steps carries one tag, at its first.
-                    if last.as_ref().is_some_and(|(id, r)| *id == item.shape && *r == item.ranges) {
+                    if !alert && last.as_ref().is_some_and(|(id, r)| *id == item.shape && *r == item.ranges) {
                         continue;
                     }
                     last = Some((item.shape, item.ranges.clone()));
                     let Some(text) = placed.texts.iter().find(|t| t.shape == item.shape) else { continue };
                     let Some(line) = text.layout.lines.iter().find(|l| l.para == p) else { continue };
                     let at = text.transform * Point::new(0.0, (line.top + line.bottom) / 2.0);
-                    out.push((label(&item.ranges), at));
+                    // An alert tag stands left of a steps tag on the same line.
+                    let shift = if alert && plan.items.iter().any(|i| i.shape == item.shape && i.paragraph == item.paragraph) { -48.0 } else { 0.0 };
+                    out.push((text_of(&item.ranges), Point::new(at.x + shift, at.y)));
                 }
             }
         }

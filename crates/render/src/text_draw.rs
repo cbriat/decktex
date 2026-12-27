@@ -153,6 +153,48 @@ pub(crate) fn desaturate_layout(layout: &mut deckcraft_text::TextLayout, state: 
     }
 }
 
+/// `body` with the paragraphs `state` collapses (hidden, taking no room: beamer's `\only`)
+/// emptied and squeezed to almost no height; `None` when none collapses. Paragraph indices stay,
+/// so the states, equation numbers and references of the others still match.
+pub(crate) fn collapse_paragraphs(body: &deckcraft_model::text::TextBody, state: &ShapeState) -> Option<deckcraft_model::text::TextBody> {
+    use deckcraft_model::text::{Bullet, Spacing};
+    let gone: Vec<usize> = state.paras.iter().filter(|(_, p)| p.collapse).map(|(i, _)| *i).collect();
+    if gone.is_empty() {
+        return None;
+    }
+    let mut out = body.clone();
+    for i in gone {
+        if let Some(p) = out.paragraphs.get_mut(i) {
+            p.runs.clear();
+            p.end_props.size = Some(0.5);
+            p.props.space_before = Some(Spacing::Pts(0.0));
+            p.props.space_after = Some(Spacing::Pts(0.0));
+            p.props.line_spacing = Some(Spacing::Pts(0.5));
+            p.props.bullet = Some(Bullet::None);
+        }
+    }
+    Some(out)
+}
+
+/// Colour the text an overlay alert asks for: its runs and equations, keeping their transparency.
+pub(crate) fn ink_layout(layout: &mut deckcraft_text::TextLayout, state: &ShapeState) {
+    if state.ink.is_none() && state.paras.iter().all(|(_, p)| p.ink.is_none()) {
+        return;
+    }
+    let ink = |para| state.paras.iter().find(|(i, _)| *i == para).and_then(|(_, p)| p.ink).or(state.ink);
+    for run in &mut layout.runs {
+        if let Some(c) = ink(run.para) {
+            run.color = Rgba::rgba(c.r, c.g, c.b, run.color.a);
+            run.gradient = None;
+        }
+    }
+    for eq in &mut layout.equations {
+        if let Some(c) = ink(eq.para) {
+            eq.color = Rgba::rgba(c.r, c.g, c.b, eq.color.a);
+        }
+    }
+}
+
 fn combined_desaturation(shape: f64, paragraph: f64) -> f64 {
     shape + (1.0 - shape) * paragraph
 }

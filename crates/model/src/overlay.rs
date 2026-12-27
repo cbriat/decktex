@@ -29,12 +29,19 @@ pub struct Overlay {
     /// `\begin{itemize}[<+->]` gives (`+-`: one item a step).
     #[serde(skip_serializing_if = "String::is_empty")]
     pub items: String,
+    /// The steps it is shown in the alert colour on, as beamer's `\alert<2>{…}` (`2`, `2-`…).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub alert: String,
+    /// While hidden it takes no room, as beamer's `\only` (paragraphs; on a shape, all its
+    /// paragraphs): what follows moves up. Otherwise hidden text keeps its room, as `\uncover`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub only: bool,
 }
 
 impl Overlay {
     /// No mark at all.
     pub fn is_empty(&self) -> bool {
-        !self.pause && self.spec.trim().is_empty() && self.items.trim().is_empty()
+        !self.pause && self.spec.trim().is_empty() && self.items.trim().is_empty() && self.alert.trim().is_empty() && !self.only
     }
 }
 
@@ -174,6 +181,10 @@ pub struct OverlayPlan {
     pub steps: u32,
     /// What does not show on every step.
     pub items: Vec<Planned>,
+    /// What shows in the alert colour, and on which steps.
+    pub alerts: Vec<Planned>,
+    /// Paragraphs that take no room while hidden (`\only`).
+    pub collapsing: Vec<(ShapeId, usize)>,
 }
 
 /// The overlay steps of `slide`.
@@ -183,6 +194,8 @@ pub fn plan(slide: &Slide) -> OverlayPlan {
     let mut from = 1u32;
     let mut most = 1u32;
     let mut items = Vec::new();
+    let mut alerts = Vec::new();
+    let mut collapsing = Vec::new();
     let push = |items: &mut Vec<Planned>, most: &mut u32, shape: ShapeId, paragraph: Option<usize>, ranges: Vec<Range>| {
         for r in &ranges {
             *most = (*most).max(r.from).max(r.to.unwrap_or(0));
@@ -207,6 +220,10 @@ pub fn plan(slide: &Slide) -> OverlayPlan {
             Vec::new()
         };
         push(&mut items, &mut most, shape.id, None, ranges);
+        if !mark.alert.trim().is_empty() {
+            let ranges = resolve(&mark.alert, &mut counter);
+            push(&mut alerts, &mut most, shape.id, None, ranges);
+        }
         let Some(text) = &shape.text else { continue };
         let roles = paragraph_build_roles(text);
         let mut paused_here = false;
@@ -235,10 +252,17 @@ pub fn plan(slide: &Slide) -> OverlayPlan {
             if let Some(slot) = owners.get_mut(i) {
                 slot.clone_from(&ranges);
             }
+            if (pmark.only || mark.only) && !ranges.is_empty() {
+                collapsing.push((shape.id, i));
+            }
             push(&mut items, &mut most, shape.id, Some(i), ranges);
+            if !pmark.alert.trim().is_empty() {
+                let ranges = resolve(&pmark.alert, &mut counter);
+                push(&mut alerts, &mut most, shape.id, Some(i), ranges);
+            }
         }
     }
-    OverlayPlan { steps: most, items }
+    OverlayPlan { steps: most, items, alerts, collapsing }
 }
 
 /// Does anything on `slide` carry an overlay mark?
@@ -249,11 +273,32 @@ pub fn has_overlays(slide: &Slide) -> bool {
     })
 }
 
+/// Does anything shown or alerted change from `step` to the next?
+fn changes(plan: &OverlayPlan, step: u32) -> bool {
+    plan.items.iter().chain(&plan.alerts).any(|i| shown_on(&i.ranges, step) != shown_on(&i.ranges, step + 1))
+}
+
+/// The step the slide shows after each number of clicks: `[1, …]`, one entry a click (steps that
+/// change nothing take none).
+pub fn click_steps(slide: &Slide) -> Vec<u32> {
+    let plan = plan(slide);
+    std::iter::once(1).chain((1..plan.steps).filter(|s| changes(&plan, *s)).map(|s| s + 1)).collect()
+}
+
+/// The alert colour: beamer's default alerted text.
+pub const ALERT_RGB: [u8; 3] = [0xFF, 0x00, 0x00];
+
 /// The instant effects that play `slide`'s overlay steps, one click a step that changes anything.
+/// A step that only alerts or stops alerting gets an `alert` effect that draws nothing itself: the
+/// timeline colours alerted text from [`OverlayPlan::alerts`].
 pub fn overlay_animations(slide: &Slide) -> Vec<Animation> {
     let plan = plan(slide);
     let mut out = Vec::new();
     for step in 1..plan.steps {
+        if !changes(&plan, step) {
+            continue;
+        }
+        let before = out.len();
         let mut first = true;
         for item in &plan.items {
             let (now, next) = (shown_on(&item.ranges, step), shown_on(&item.ranges, step + 1));
@@ -272,6 +317,19 @@ pub fn overlay_animations(slide: &Slide) -> Vec<Animation> {
                 ..Default::default()
             });
             first = false;
+        }
+        if out.len() == before
+            && let Some(item) = plan.alerts.iter().find(|i| shown_on(&i.ranges, step) != shown_on(&i.ranges, step + 1))
+        {
+            out.push(Animation {
+                shape: item.shape,
+                class: AnimClass::Emphasis,
+                effect: "alert".into(),
+                start: AnimStart::OnClick,
+                duration_ms: 0,
+                paragraph: item.paragraph.and_then(|p| u32::try_from(p).ok()),
+                ..Default::default()
+            });
         }
     }
     out
@@ -298,7 +356,20 @@ mod tests {
     }
 
     fn mark(pause: bool, spec: &str, items: &str) -> Option<Overlay> {
-        Some(Overlay { pause, spec: spec.into(), items: items.into() })
+        Some(Overlay { pause, spec: spec.into(), items: items.into(), ..Default::default() })
+    }
+
+    #[test]
+    fn an_alert_takes_a_click_of_its_own() {
+        let alert = Some(Overlay { alert: "2".into(), ..Default::default() });
+        let s = slide(vec![shape(1, None, vec![para("a", None), para("b", alert)])]);
+        let plan = plan(&s);
+        assert_eq!(plan.steps, 2);
+        assert!(plan.items.is_empty(), "an alert covers nothing");
+        assert_eq!(click_steps(&s), vec![1, 2]);
+        let anims = overlay_animations(&s);
+        assert_eq!(anims.len(), 1);
+        assert_eq!(anims[0].effect, "alert");
     }
 
     fn shape(id: u32, overlay: Option<Overlay>, paragraphs: Vec<Paragraph>) -> Shape {

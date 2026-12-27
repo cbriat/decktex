@@ -107,6 +107,11 @@ pub struct Timeline {
     /// Lookups built with the timeline, so evaluating a shape or paragraph costs its own effects
     /// rather than a scan of every effect, group and colour on the slide.
     index: Arc<TimelineIndex>,
+    /// Overlay alerts (shape, paragraph, steps) and the overlay step after each click.
+    alerts: Arc<Vec<deckcraft_model::overlay::Planned>>,
+    click_steps: Arc<Vec<u32>>,
+    /// Paragraphs that take no room while hidden (`\only`).
+    collapsing: Arc<Vec<(ShapeId, usize)>>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -195,7 +200,12 @@ impl Timeline {
             std::borrow::Cow::Owned(all) => {
                 let mut played = slide.clone();
                 played.animations = all;
-                Timeline::new(&played, slide_w, slide_h)
+                let mut tl = Timeline::new(&played, slide_w, slide_h);
+                let plan = deckcraft_model::overlay::plan(slide);
+                tl.alerts = Arc::new(plan.alerts);
+                tl.collapsing = Arc::new(plan.collapsing);
+                tl.click_steps = Arc::new(deckcraft_model::overlay::click_steps(slide));
+                tl
             }
         }
     }
@@ -471,10 +481,20 @@ impl Timeline {
         self.effects.is_empty()
     }
 
-    /// Paragraph indices of `shape` animated separately (by-paragraph builds).
+    /// Is (shape, paragraph) in the alert colour once `step` clicks have played?
+    fn alerted(&self, shape: ShapeId, para: Option<usize>, step: usize) -> bool {
+        if self.alerts.is_empty() {
+            return false;
+        }
+        let Some(at) = self.click_steps.get(step).or_else(|| self.click_steps.last()).copied() else { return false };
+        self.alerts.iter().any(|a| a.shape == shape && a.paragraph == para && deckcraft_model::overlay::shown_on(&a.ranges, at))
+    }
+
+    /// Paragraph indices of `shape` animated separately (by-paragraph builds) or alerted.
     pub fn paragraph_targets(&self, shape: ShapeId) -> Vec<usize> {
         let mine = self.index.by_shape.get(&shape).map_or(&[][..], Vec::as_slice);
         let mut v: Vec<usize> = mine.iter().filter_map(|&i| self.effects.get(i)).filter_map(|e| e.timing.paragraph).collect();
+        v.extend(self.alerts.iter().filter(|a| a.shape == shape).filter_map(|a| a.paragraph));
         let owners: HashSet<usize> = v.iter().copied().collect();
         if let Some(groups) = self.index.groups_by_shape.get(&shape) {
             v.extend(groups.iter().filter(|(_, owner)| owners.contains(owner)).map(|(member, _)| *member));
@@ -515,6 +535,8 @@ impl Timeline {
         triggers: &[TriggerPlay],
         stamps: &[StepStamp],
     ) -> AnimState {
+        let alerted = self.alerted(shape, para, step);
+        let asked = para;
         let para = para.map(|p| self.index.owner.get(&(shape, p)).copied().unwrap_or(p));
         let mine = self.index.by_target.get(&(shape, para)).map_or(&[][..], Vec::as_slice);
         let base_color = self.index.color.get(&shape).copied().unwrap_or(Rgba::rgb(0x15, 0x60, 0x82));
@@ -569,6 +591,13 @@ impl Timeline {
                     }
                 }
             }
+        }
+        if alerted {
+            let [r, g, b] = deckcraft_model::overlay::ALERT_RGB;
+            st.ink = Some(Rgba::rgb(r, g, b));
+        }
+        if !st.visible && asked.is_some_and(|p| self.collapsing.contains(&(shape, p))) {
+            st.collapse = true;
         }
         st.sanitized()
     }

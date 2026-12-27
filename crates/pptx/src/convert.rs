@@ -1998,7 +1998,8 @@ fn slide_to(s: &deckcraft_model::Slide) -> craft_pptx::Slide {
         show_master_shapes: s.show_master_shapes,
         transition: s.transition.as_ref().map(transition_to),
         // Overlay steps go out as the click effects that play them.
-        animations: deckcraft_model::overlay::show_animations(s).iter().map(animation_to).collect(),
+        // (Alerts colour text for a step and back; PowerPoint has no such effect, so they stay out.)
+        animations: deckcraft_model::overlay::show_animations(s).iter().filter(|a| a.effect != "alert").map(animation_to).collect(),
         notes: text_body_to(&s.notes),
         has_notes_slide: s.has_notes_slide,
         comments: s.comments.iter().map(comment_to).collect(),

@@ -83,7 +83,17 @@ pub(crate) fn insert_text(s: &mut Session, text: &str, props: Option<RunProps>) 
             None => text.to_string(),
         }
     };
+    // `\pause` alone on its line, then Enter: a pause before the line instead of a new line.
+    if text == "\n" && crate::cmd::overlay::typed_pause(s, &text, true)? {
+        let pos = s.doc()?.selection.text.as_ref().map(|t| t.caret).unwrap_or_default();
+        return Ok(json!({"caret": [pos.0, pos.1]}));
+    }
     let pos = replace_selection(s, &text, props)?;
+    // `\pause ` at the start of a line: a pause before it.
+    if text == " " && crate::cmd::overlay::typed_pause(s, &text, false)? {
+        let pos = s.doc()?.selection.text.as_ref().map_or(pos, |t| t.caret);
+        return Ok(json!({"caret": [pos.0, pos.1]}));
+    }
     // A typed `$` that closes `$…$` or `$$…$$` makes it an equation; a `}` that closes
     // `\ref{…}` or `\eqref{…}`, a reference to an equation's number.
     if (text == "$" && crate::cmd::latex::dollar_to_equation(s)?) || (text == "}" && crate::cmd::latex::ref_to_reference(s)?) {

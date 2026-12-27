@@ -24,9 +24,18 @@ pub fn specs() -> Vec<CommandSpec> {
             "Overlay Steps",
             ["Animations", "Overlays"],
             None,
-            "{spec: string (beamer overlay specification without the angle brackets: \"2-\", \"1-3\", \"3\", \"1,3-\", \"+-\"; empty clears)} : the steps the selected paragraphs (while text is edited) or shapes show on",
+            "{spec?: string (beamer overlay specification without the angle brackets: \"2-\", \"1-3\", \"3\", \"1,3-\", \"+-\"; empty clears), only?: bool (while hidden it takes no room, as \\only; else it keeps its room, as \\uncover)} : the steps the selected paragraphs (while text is edited) or shapes show on",
             has_slide,
             set
+        ),
+        cmd!(
+            "overlay.alert",
+            "Alert Steps",
+            ["Animations", "Overlays"],
+            None,
+            "{spec: string (steps, as beamer's \\alert<2>{…}: \"2\", \"2-\", \"1,3\"; empty clears)} : the steps the selected paragraphs (while text is edited) or shapes show in the alert colour on",
+            has_slide,
+            alert
         ),
         cmd!(
             "overlay.stepByStep",
@@ -51,7 +60,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Overlays",
             [],
             None,
-            "{} → {target: paragraph|shape|none, pause, spec, stepByStep, steps (of the slide), clicks (the slide show plays)}",
+            "{} → {target: paragraph|shape|none, pause, spec, alert, stepByStep, steps (of the slide), clicks (the slide show plays)}",
             has_slide,
             state
         ),
@@ -122,10 +131,33 @@ fn pause(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn set(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "overlay.set";
+    let spec = str_param(p, "spec");
+    let only = p.get("only").and_then(Value::as_bool);
+    if spec.is_none() && only.is_none() {
+        return Err(bad(cmd, "give spec (\"\" clears) or only"));
+    }
+    if let Some(spec) = spec {
+        overlay::check(spec).map_err(|e| bad(cmd, e))?;
+    }
+    let spec = spec.map(|s| s.trim().trim_start_matches('<').trim_end_matches('>').trim().to_owned());
+    edit_marks(s, p, cmd, move |mark, _| {
+        apply(mark, |o| {
+            if let Some(spec) = &spec {
+                o.spec.clone_from(spec);
+            }
+            if let Some(only) = only {
+                o.only = only;
+            }
+        });
+    })
+}
+
+fn alert(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "overlay.alert";
     let spec = str_param(p, "spec").ok_or_else(|| bad(cmd, "spec is required (\"\" clears)"))?;
     overlay::check(spec).map_err(|e| bad(cmd, e))?;
     let spec = spec.trim().trim_start_matches('<').trim_end_matches('>').trim().to_owned();
-    edit_marks(s, p, cmd, move |mark, _| apply(mark, |o| o.spec.clone_from(&spec)))
+    edit_marks(s, p, cmd, move |mark, _| apply(mark, |o| o.alert.clone_from(&spec)))
 }
 
 fn step_by_step(s: &mut Session, p: &Value) -> Result<Value> {
@@ -191,6 +223,42 @@ fn clear(s: &mut Session, p: &Value) -> Result<Value> {
     }
 }
 
+/// Typing beamer's `\pause` makes a pause: `\pause` alone in its paragraph then Enter, or
+/// `\pause` and a space at the start of a paragraph, becomes a pause before that paragraph (the
+/// command's text goes). Call with the typed `text` before inserting a newline (`before`) and after
+/// inserting a space; `true` when it made a pause (and, before, the newline is not to be typed).
+pub(crate) fn typed_pause(s: &mut Session, text: &str, before: bool) -> Result<bool> {
+    const PAUSE: &str = "\\pause";
+    let Some(t) = s.doc()?.selection.text.clone() else { return Ok(false) };
+    if t.notes || t.cell.is_some() || t.is_range() {
+        return Ok(false);
+    }
+    let para_text = {
+        let doc = s.doc()?;
+        let Some(sh) = doc.doc.slides.get(doc.selection.slide).and_then(|sl| deckcraft_model::find_shape(&sl.shapes, t.shape)) else {
+            return Ok(false);
+        };
+        sh.text.as_ref().and_then(|b| b.paragraphs.get(t.caret.0)).map(deckcraft_model::text::Paragraph::text).unwrap_or_default()
+    };
+    let n = PAUSE.chars().count();
+    let cut = match (before, text) {
+        // The paragraph is just `\pause`, the caret at its end.
+        (true, "\n") if para_text.trim() == PAUSE && t.caret.1 == para_text.chars().count() => para_text.chars().count(),
+        // `\pause ` typed at the start: the space just went in after it.
+        (false, " ") if para_text.starts_with("\\pause ") && t.caret.1 == n + 1 => n + 1,
+        _ => return Ok(false),
+    };
+    super::text::edit_text(s, move |body, sel| {
+        let at = deckcraft_model::edit::delete(body, (sel.caret.0, 0), (sel.caret.0, cut));
+        if let Some(p) = body.paragraphs.get_mut(at.0) {
+            apply(&mut p.overlay, |o| o.pause = true);
+        }
+        sel.anchor = at;
+        sel.caret = at;
+    })?;
+    Ok(true)
+}
+
 fn state(s: &mut Session, _p: &Value) -> Result<Value> {
     let doc = s.doc()?;
     let slide = doc.doc.slides.get(doc.selection.slide).ok_or_else(|| bad("overlay.state", "no slide"))?;
@@ -213,6 +281,8 @@ fn state(s: &mut Session, _p: &Value) -> Result<Value> {
         "target": target,
         "pause": mark.pause,
         "spec": mark.spec,
+        "alert": mark.alert,
+        "only": mark.only,
         "stepByStep": items.is_some_and(|i| !i.is_empty()),
         "steps": plan.steps,
         "clicks": clicks,
@@ -271,6 +341,70 @@ mod tests {
         assert_eq!(state["clicks"], 2);
         assert_eq!(shown_paragraphs(&s, 0).len(), 1);
         assert_eq!(shown_paragraphs(&s, 2).len(), 3);
+    }
+
+    #[test]
+    fn typing_pause_makes_a_pause() {
+        let mut s = deck_with_list();
+        // `\pause` alone on a line, then Enter: the line becomes the pause, not text.
+        s.execute("text.select", &json!({"anchor": [0, 3], "caret": [0, 3]})).unwrap();
+        s.execute("text.insert", &json!({"text": "\n"})).unwrap();
+        s.execute("text.insert", &json!({"text": "\\pause"})).unwrap();
+        s.execute("text.insert", &json!({"text": "\n"})).unwrap();
+        let state = s.execute("overlay.state", &json!({})).unwrap();
+        assert_eq!(state["pause"], true);
+        assert_eq!(shown_paragraphs(&s, 0), vec!["one"]);
+        assert!(!shown_paragraphs(&s, 1).iter().any(|p| p.contains("pause")), "the command's text is gone");
+        // At the start of a line, `\pause ` and the text after it.
+        let mut s = deck_with_list();
+        s.execute("text.select", &json!({"anchor": [2, 0], "caret": [2, 0]})).unwrap();
+        for c in ["\\", "p", "a", "u", "s", "e", " "] {
+            s.execute("text.insert", &json!({"text": c})).unwrap();
+        }
+        assert_eq!(shown_paragraphs(&s, 0), vec!["one", "two"]);
+        assert_eq!(shown_paragraphs(&s, 1), vec!["one", "two", "three"], "the command's text is gone");
+    }
+
+    #[test]
+    fn an_alert_colours_its_paragraph_on_its_steps_only() {
+        let mut s = deck_with_list();
+        s.execute("text.select", &json!({"anchor": [1, 0], "caret": [1, 0]})).unwrap();
+        s.execute("overlay.alert", &json!({"spec": "2"})).unwrap();
+        let doc = &s.doc().unwrap().doc;
+        let slide = &doc.slides[0];
+        let tl = deckcraft_anim::Timeline::for_show(slide, doc.slide_size.width, doc.slide_size.height);
+        let id = slide
+            .shapes
+            .iter()
+            .find(|sh| sh.text.as_ref().is_some_and(|t| t.paragraphs.iter().any(|p| p.overlay.is_some())))
+            .map(|sh| sh.id)
+            .unwrap();
+        assert_eq!(tl.steps(), 1, "one click to alert");
+        assert!(tl.state(id, Some(1), 0, 0.0).ink.is_none(), "not yet");
+        assert!(tl.state(id, Some(1), 1, 0.0).ink.is_some(), "alerted on step 2");
+        assert!(tl.state(id, Some(0), 1, 0.0).ink.is_none(), "only its paragraph");
+        assert!(tl.paragraph_targets(id).contains(&1));
+    }
+
+    #[test]
+    fn only_paragraphs_collapse_while_hidden() {
+        let mut s = deck_with_list();
+        s.execute("text.select", &json!({"anchor": [0, 0], "caret": [0, 0]})).unwrap();
+        s.execute("overlay.set", &json!({"spec": "1", "only": true})).unwrap();
+        s.execute("text.select", &json!({"anchor": [1, 0], "caret": [1, 0]})).unwrap();
+        s.execute("overlay.set", &json!({"spec": "2"})).unwrap();
+        let doc = &s.doc().unwrap().doc;
+        let slide = &doc.slides[0];
+        let tl = deckcraft_anim::Timeline::for_show(slide, doc.slide_size.width, doc.slide_size.height);
+        let id = slide
+            .shapes
+            .iter()
+            .find(|sh| sh.text.as_ref().is_some_and(|t| t.paragraphs.iter().any(|p| p.overlay.is_some())))
+            .map(|sh| sh.id)
+            .unwrap();
+        assert!(!tl.state(id, Some(0), 0, 0.0).collapse, "shown on step 1");
+        assert!(tl.state(id, Some(0), 1, 0.0).collapse, "hidden on step 2 and taking no room");
+        assert!(!tl.state(id, Some(1), 0, 0.0).collapse, "an uncovered paragraph keeps its room");
     }
 
     #[test]

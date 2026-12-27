@@ -1112,11 +1112,14 @@ impl Renderer {
                 } else {
                     body
                 };
+                let collapsed = crate::text_draw::collapse_paragraphs(body, st);
+                let body = collapsed.as_ref().unwrap_or(body);
                 let mut l = deckcraft_text::layout(rctx, s, body, &Opts { rect: tr, fields: &f.fields, prompt_color: None, no_shrink: false });
                 if editing {
                     preview_empty_bullets(&mut l);
                 }
                 desaturate_layout(&mut l, st, rctx);
+                crate::text_draw::ink_layout(&mut l, st);
                 let tm = text_transform(m, tr, l.rotation);
                 for b in l.lines.iter().filter_map(line_bounds) {
                     // Glyphs reach a little past their carets and line box (italics, swashes).

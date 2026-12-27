@@ -63,6 +63,12 @@ pub struct AnimState {
     pub tint: Option<Rgba>,
     #[serde(default)]
     pub text_desaturation: f64,
+    /// Text colour override: overlay alerts (beamer's `\alert<n>`).
+    #[serde(default)]
+    pub ink: Option<Rgba>,
+    /// A hidden paragraph that takes no room (beamer's `\only`).
+    #[serde(default)]
+    pub collapse: bool,
 }
 
 impl Default for AnimState {
@@ -78,6 +84,8 @@ impl Default for AnimState {
             clip: None,
             tint: None,
             text_desaturation: 0.0,
+            ink: None,
+            collapse: false,
         }
     }
 }
@@ -110,6 +118,8 @@ impl AnimState {
             clip,
             tint: d.tint.or(self.tint),
             text_desaturation: self.text_desaturation + (1.0 - self.text_desaturation) * d.text_desaturation,
+            ink: d.ink.or(self.ink),
+            collapse: self.collapse || d.collapse,
         }
     }
     /// Replace any non-finite number with its neutral value and clamp opacity and clip.
