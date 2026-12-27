@@ -35,6 +35,41 @@ fn photo_album_button(app: &mut SlideApp, ui: &mut Ui) {
     }
 }
 
+/// Block: a beamer block; its menu offers the other kinds, and changes the selected block's kind
+/// when one is selected.
+fn blocks_button(app: &mut SlideApp, ui: &mut Ui) {
+    let selected_block = app
+        .session
+        .active()
+        .and_then(|d| d.selection.shapes.first().copied().and_then(|id| d.shape(id)))
+        .is_some_and(|sh| sh.tags.iter().any(|(k, _)| k == "DECKTEX_BLOCK"));
+    let labels = [
+        ("block", tl!("Block")),
+        ("alert", tl!("Alert Block")),
+        ("example", tl!("Example Block")),
+        ("theorem", tl!("Theorem")),
+        ("lemma", tl!("Lemma")),
+        ("proposition", tl!("Proposition")),
+        ("corollary", tl!("Corollary")),
+        ("definition", tl!("Definition")),
+        ("remark", tl!("Remark")),
+        ("proof", tl!("Proof")),
+    ];
+    let entries: Vec<Entry<&str>> = labels.iter().map(|(k, l)| Entry::new(*k, *l)).collect();
+    let picked = SplitButton::command(CommandRef::with_params("insert.block", json!({"kind": "block"})), SplitMenu::Entries(&entries))
+        .label(tl!("Block"))
+        .icon(Icon::Table.id())
+        .arrangement(Arrangement::Stacked)
+        .arrow_label(if selected_block { tl!("Change the block's kind") } else { tl!("Block kinds") })
+        .show(ui);
+    if let Some(kind) = picked.chosen {
+        let command = if selected_block { "block.kind" } else { "insert.block" };
+        if let Err(e) = app.run(command, json!({"kind": kind})) {
+            app.set_status(e);
+        }
+    }
+}
+
 /// Opens the groups for inserting slide content.
 pub(crate) fn insert(app: &mut SlideApp, row: &mut RibbonRow<'_>) {
     row.group(RibbonGroup::new("slides", tl!("Slides"), Icon::NewSlide.id().into()), |ui| {
@@ -196,6 +231,7 @@ pub(crate) fn insert(app: &mut SlideApp, row: &mut RibbonRow<'_>) {
             .arrangement(Arrangement::Stacked)
             .show(ui);
     });
+    row.group(RibbonGroup::new("blocks", tl!("Blocks"), Icon::Table.id().into()), |ui| blocks_button(app, ui));
     row.group(RibbonGroup::new("citations", tl!("Citations"), Icon::Link.id().into()), |ui| {
         if Button::new(tl!("Bibliography…")).icon(Icon::OpenFolder.id()).arrangement(Arrangement::Stacked).show(ui).clicked() {
             app.pick_and_run("bibliography", "cite.bibliography", json!({}));

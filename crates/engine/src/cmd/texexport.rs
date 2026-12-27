@@ -78,6 +78,10 @@ struct Writer<'a> {
     body_font: Option<String>,
     /// The other families runs use, each switched to by `\dcfontA`, `\dcfontB`…
     fonts: RefCell<Vec<String>>,
+    /// The blocks' environments met, with their title and body colours (the first of each).
+    blocks: Vec<(&'static str, deckcraft_model::Rgba, deckcraft_model::Rgba)>,
+    /// The first block's title size, in points.
+    block_title_size: Option<f64>,
 }
 
 impl Writer<'_> {
@@ -361,6 +365,8 @@ pub fn beamer(doc: &Presentation, stem: &str) -> TexExport {
         backdrop: false,
         body_font,
         fonts: RefCell::new(Vec::new()),
+        blocks: Vec::new(),
+        block_title_size: None,
     };
     // The frames first: they gather the typefaces and backdrops the preamble defines.
     let mut frames = String::new();
@@ -438,6 +444,7 @@ pub fn beamer(doc: &Presentation, stem: &str) -> TexExport {
         out.files.push((format!("{stem}.bib"), entries.join("\n").into_bytes()));
     }
     tex.push_str("\\setlength{\\parindent}{0pt}\n");
+    tex.push_str(&blocks_preamble(&out.blocks, out.block_title_size));
     for (i, (body, label)) in backdrops.iter().enumerate() {
         let _ = writeln!(tex, "% What shows behind the slides of {label}: change it here for all of them.");
         let _ = write!(tex, "\\newcommand{{\\dcbackdrop{}}}{{%\n{body}}}\n", letters(i));
@@ -558,7 +565,10 @@ fn shape_tex(tex: &mut String, out: &mut Writer, ctx: &Ctx, shape: &Shape, (x, y
                 None => format!("% video “{name}”{link}\n"),
             }
         }
-        ShapeKind::Table(t) => table_tex(out, ctx, shape, t),
+        ShapeKind::Table(t) => match super::block::kind_of(shape) {
+            Some(kind) => block_tex(out, ctx, t, kind),
+            None => table_tex(out, ctx, shape, t),
+        },
         ShapeKind::Chart(c) => match super::tikz::chart(ctx, c, w, h) {
             Some(drawing) => drawing,
             // Chart types without a pgfplots counterpart here: DeckCraft's own drawing of it.
@@ -724,6 +734,89 @@ fn wrap(steps: Option<&str>, only: bool, alert: Option<&str>) -> (String, String
 }
 
 /// A table as a tabular of its cells' text, its columns sharing the width.
+/// A block (`kind`: its key, title and environment) as beamer's environment: the title from the
+/// first row, the body from the second; its colours are noted for the preamble.
+fn block_tex(out: &mut Writer, ctx: &Ctx, t: &deckcraft_model::table::Table, (_, label, env): (&str, &str, &'static str)) -> String {
+    let (_, cells) = deckcraft_render::table_cells(ctx, t, &deckcraft_text::NoFields);
+    let colour = |i: usize| {
+        cells.get(i).and_then(|c| c.fill.as_ref()).and_then(|(f, ph)| match f {
+            deckcraft_model::Fill::Solid { color } => Some(ctx.color(color, *ph)),
+            _ => None,
+        })
+    };
+    if !out.blocks.iter().any(|(e, ..)| *e == env)
+        && let (Some(title), Some(body)) = (colour(0), colour(1))
+    {
+        out.blocks.push((env, title, body));
+    }
+    // The title's size, as the slide sets it.
+    if out.block_title_size.is_none() {
+        out.block_title_size = cells.first().and_then(|c| c.body.paragraphs.first()).and_then(|p| p.runs.first()).and_then(|r| r.props.size);
+    }
+    // The title's text, its equations as LaTeX.
+    let title: String = cells
+        .first()
+        .map(|c| {
+            c.body
+                .paragraphs
+                .iter()
+                .map(|p| {
+                    p.runs
+                        .iter()
+                        .map(|r| match &r.kind {
+                            RunKind::Equation { latex, .. } => format!("${}$", latex.trim()),
+                            _ => escape(r.content()),
+                        })
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .unwrap_or_default();
+    let body = cells.get(1).map(|c| text_tex(out, ctx, &Shape::table_cell(c.body.clone()), &c.body)).unwrap_or_default();
+    match env {
+        "block" | "alertblock" | "exampleblock" => format!("\\begin{{{env}}}{{{title}}}\n{body}\\end{{{env}}}\n"),
+        _ => {
+            // A theorem's own word is beamer's: what follows it (without parentheses) is its note.
+            let note =
+                title.trim().strip_prefix(label).unwrap_or(title.trim()).trim().trim_start_matches('(').trim_end_matches(')').trim().to_owned();
+            let opt = if note.is_empty() { String::new() } else { format!("[{note}]") };
+            format!("\\begin{{{env}}}{opt}\n{body}\\end{{{env}}}\n")
+        }
+    }
+}
+
+/// Beamer's block colours as the slides' blocks have them, and the theorem environments beamer
+/// does not define.
+fn blocks_preamble(blocks: &[(&'static str, deckcraft_model::Rgba, deckcraft_model::Rgba)], title_size: Option<f64>) -> String {
+    let mut out = String::new();
+    let rgb = |c: &deckcraft_model::Rgba| format!("{{rgb,255:red,{};green,{};blue,{}}}", c.r, c.g, c.b);
+    for (env, title, body) in blocks {
+        let suffix = match *env {
+            "alertblock" => " alerted",
+            "exampleblock" => " example",
+            _ => "",
+        };
+        if !out.contains(&format!("{{block title{suffix}}}")) {
+            let _ = writeln!(out, "\\setbeamercolor{{block title{suffix}}}{{bg={},fg=white}}", rgb(title));
+            let _ = writeln!(out, "\\setbeamercolor{{block body{suffix}}}{{bg={},fg=black}}", rgb(body));
+        }
+        if matches!(*env, "proposition" | "remark") && !out.contains(&format!("\\newtheorem{{{env}}}")) {
+            let word = if *env == "proposition" { "Proposition" } else { "Remark" };
+            let _ = writeln!(out, "\\newtheorem{{{env}}}[theorem]{{{word}}}");
+        }
+    }
+    if !blocks.is_empty() {
+        // Square, as the slides draw them; the title at the slides' size.
+        let size = title_size.unwrap_or(16.0);
+        out.insert_str(
+            0,
+            &format!("% Blocks as the slides colour them.\n\\setbeamertemplate{{blocks}}[default]\n\\setbeamerfont{{block title}}{{size=\\fontsize{{{}}}{{{}}}\\selectfont,series=\\bfseries}}\n", round(size), round(size * 1.2)),
+        );
+    }
+    out
+}
+
 /// A table as the slide shows it (TikZ): fills, borders and each cell's text in its place.
 fn table_tex(out: &Writer, ctx: &Ctx, shape: &Shape, t: &deckcraft_model::table::Table) -> String {
     let (backgrounds, cells) = deckcraft_render::table_cells(ctx, t, &deckcraft_text::NoFields);
