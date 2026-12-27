@@ -91,38 +91,11 @@ pub(super) fn shape(ctx: &Ctx, shape: &Shape, w: f64, h: f64) -> Option<String> 
     let geometry = deckcraft_render::shape_geometry(shape, w, h);
     let (fill_spec, fill_ph) = resolve::fill(ctx, shape);
     let fill = fill_spec.as_ref().and_then(|f| fill_color(ctx, f, fill_ph));
-    // A gradient as TikZ shading from its first to its last stop; stops that see through, as a
-    // fading of the same direction.
-    let mut fading = String::new();
-    let shading = match &fill_spec {
-        Some(Fill::Gradient(g)) if g.stops.len() >= 2 => {
-            let (a, b) = (ctx.color(&g.stops[0].color, fill_ph), ctx.color(&g.stops[g.stops.len() - 1].color, fill_ph));
-            let clear = |c: Rgba| n(100.0 - f64::from(c.a) * 100.0 / 255.0);
-            let faded = a.a < 255 || b.a < 255;
-            let name = format!("dcfade{}", shape.id.0);
-            Some(match &g.shape {
-                // DrawingML's angle runs clockwise from left-to-right; TikZ's from top-to-bottom, anticlockwise.
-                deckcraft_model::style::GradientShape::Linear { angle, .. } => {
-                    let turn = n(90.0 - angle);
-                    let mut o = format!("top color={}, bottom color={}, shading angle={turn}", color(a), color(b));
-                    if faded {
-                        fading = format!("\\tikzfading[name={name}, top color=transparent!{}, bottom color=transparent!{}]\n", clear(a), clear(b));
-                        o.push_str(&format!(", path fading={name}, fading angle={turn}"));
-                    }
-                    o
-                }
-                deckcraft_model::style::GradientShape::Path { .. } => {
-                    let mut o = format!("inner color={}, outer color={}", color(a), color(b));
-                    if faded {
-                        fading = format!("\\tikzfading[name={name}, inner color=transparent!{}, outer color=transparent!{}]\n", clear(a), clear(b));
-                        o.push_str(&format!(", path fading={name}"));
-                    }
-                    o
-                }
-            })
-        }
-        _ => None,
+    let (shading, fading) = match &fill_spec {
+        Some(f) => shading(ctx, f, fill_ph, &format!("dcfade{}", shape.id.0)).unzip(),
+        None => (None, None),
     };
+    let fading = fading.unwrap_or_default();
     let (line, line_ph) = resolve::line(ctx, shape);
     let stroke = line.fill.as_ref().and_then(|f| fill_color(ctx, f, line_ph));
     if fill.is_none() && stroke.is_none() {
@@ -198,6 +171,61 @@ pub(super) fn shape(ctx: &Ctx, shape: &Shape, w: f64, h: f64) -> Option<String> 
     if !scope.is_empty() {
         out.push_str("\\end{scope}\n");
     }
+    out.push_str("\\end{tikzpicture}\n");
+    Some(out)
+}
+
+/// A gradient as TikZ shading options from its first to its last stop, and, when a stop sees
+/// through, the fading `name` of the same direction that the options use (defined first).
+fn shading(ctx: &Ctx, fill: &Fill, ph: Option<Rgba>, name: &str) -> Option<(String, String)> {
+    let Fill::Gradient(g) = fill else { return None };
+    let (first, last) = (g.stops.first()?, g.stops.last()?);
+    if g.stops.len() < 2 {
+        return None;
+    }
+    let (a, b) = (ctx.color(&first.color, ph), ctx.color(&last.color, ph));
+    let clear = |c: Rgba| n(100.0 - f64::from(c.a) * 100.0 / 255.0);
+    let faded = a.a < 255 || b.a < 255;
+    let mut fading = String::new();
+    let options = match &g.shape {
+        // DrawingML's angle runs clockwise from left-to-right; TikZ's from top-to-bottom, anticlockwise.
+        deckcraft_model::style::GradientShape::Linear { angle, .. } => {
+            let turn = n(90.0 - angle);
+            let mut o = format!("top color={}, bottom color={}, shading angle={turn}", color(a), color(b));
+            if faded {
+                fading = format!("\\tikzfading[name={name}, top color=transparent!{}, bottom color=transparent!{}]\n", clear(a), clear(b));
+                o.push_str(&format!(", path fading={name}, fading angle={turn}"));
+            }
+            o
+        }
+        deckcraft_model::style::GradientShape::Path { .. } => {
+            let mut o = format!("inner color={}, outer color={}", color(a), color(b));
+            if faded {
+                fading = format!("\\tikzfading[name={name}, inner color=transparent!{}, outer color=transparent!{}]\n", clear(a), clear(b));
+                o.push_str(&format!(", path fading={name}"));
+            }
+            o
+        }
+    };
+    Some((options, fading))
+}
+
+/// A slide background `fill` (not a picture) as a TikZ picture of the whole `w`×`h` page, or `None`
+/// when it paints nothing a white page does not already show.
+pub(super) fn background(ctx: &Ctx, fill: &Fill, ph: Option<Rgba>, w: f64, h: f64, name: &str) -> Option<String> {
+    let (options, fading) = match shading(ctx, fill, ph, name) {
+        Some(s) => s,
+        None => {
+            let c = fill_color(ctx, fill, ph).filter(|c| c.a > 0)?;
+            if (c.r, c.g, c.b) == (255, 255, 255) {
+                return None;
+            }
+            (format!("fill={}{}", color(c), opacity("fill opacity", c)), String::new())
+        }
+    };
+    let mut out = fading;
+    let _ = writeln!(out, "\\begin{{tikzpicture}}[x=1bp,y=-1bp]");
+    let _ = writeln!(out, "\\path[{options}] (0,0) rectangle ({},{});", n(w), n(h));
     out.push_str("\\end{tikzpicture}\n");
     Some(out)
 }

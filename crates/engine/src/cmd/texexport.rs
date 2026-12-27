@@ -2,12 +2,16 @@
 //! slide (textpos), its text with its size, weight, slant, colour, alignment and lists, equations
 //! as LaTeX (numbered ones in `equation` with their `\label`), references as `\ref`/`\eqref`,
 //! overlays as `\pause`, `\onslide<…>`, `\only<…>`, `\alert<…>` and `\item<…>`, pictures as
-//! `\includegraphics` of files written beside the document, speaker notes as `\note`.
+//! `\includegraphics` of files written beside the document, speaker notes as `\note`. The
+//! backgrounds and the master and layout graphics behind the slides are one macro a layout
+//! (`\dcbackdropA`…), called at the top of each frame; the deck's typefaces are set with fontspec
+//! when LuaLaTeX or XeLaTeX typesets it, each one only if it is installed.
 //!
 //! The source is meant to be read and corrected by hand: what has no LaTeX counterpart here
-//! (autoshapes' fills and outlines, charts, slide backgrounds, picture crops) is left as a
-//! comment that says so.
+//! (picture crops, shadows, picture and pattern fills in shapes) is left out, with a comment or
+//! a note that says so.
 
+use std::cell::RefCell;
 use std::fmt::Write as _;
 
 use deckcraft_model::overlay::{OverlayPlan, Range};
@@ -67,6 +71,13 @@ struct Writer<'a> {
     /// The slide being written (0-based) and its overlay steps.
     slide: usize,
     plan: OverlayPlan,
+    /// Writing the graphics behind a slide: they take no overlays.
+    backdrop: bool,
+    /// The family body text is set in (the theme's body font), when fontspec sets the deck's
+    /// typefaces; `None` keeps Latin Modern and every run in it.
+    body_font: Option<String>,
+    /// The other families runs use, each switched to by `\dcfontA`, `\dcfontB`…
+    fonts: RefCell<Vec<String>>,
 }
 
 impl Writer<'_> {
@@ -90,6 +101,20 @@ impl Writer<'_> {
         Some(name)
     }
 
+    /// The switch to `family` for a run, when it is not the body text's.
+    fn font_switch(&self, family: &str) -> Option<String> {
+        let body = self.body_font.as_deref()?;
+        if family.is_empty() || family.eq_ignore_ascii_case(body) {
+            return None;
+        }
+        let mut fonts = self.fonts.borrow_mut();
+        let i = fonts.iter().position(|f| f.eq_ignore_ascii_case(family)).unwrap_or_else(|| {
+            fonts.push(family.to_owned());
+            fonts.len() - 1
+        });
+        Some(format!("\\dcfont{}", letters(i)))
+    }
+
     fn note(&mut self, what: String) {
         self.notes.push(format!("slide {}: {what}", self.slide + 1));
     }
@@ -103,6 +128,65 @@ impl Writer<'_> {
     fn alert(&self, shape: deckcraft_model::ShapeId, para: Option<usize>) -> Option<String> {
         self.plan.alerts.iter().find(|i| i.shape == shape && i.paragraph == para).map(|i| ranges(&i.ranges))
     }
+}
+
+/// `i` as letters for a macro name: A…Z, AA, AB…
+fn letters(i: usize) -> String {
+    let mut i = i;
+    let mut out = Vec::new();
+    loop {
+        out.push(b'A' + (i % 26) as u8);
+        if i < 26 {
+            break;
+        }
+        i = i / 26 - 1;
+    }
+    out.reverse();
+    String::from_utf8(out).unwrap_or_default()
+}
+
+/// Whether LaTeX's own Latin Modern (`lmodern`) already sets `family`.
+fn is_latin_modern(family: &str) -> bool {
+    let f = family.to_ascii_lowercase();
+    f.is_empty() || f.starts_with("latin modern") || f.starts_with("lm ") || f == "lmodern"
+}
+
+/// The preamble lines that set the deck's typefaces with fontspec: body text in `body`, and
+/// `\dcfontA`… for the other families runs use. Each family, or else one of the stand-ins
+/// DeckCraft draws it with, is used only if it is installed; pdfLaTeX keeps Latin Modern.
+fn fonts_preamble(body: &str, others: &[String]) -> String {
+    // `\IfFontExistsTF` tries each name in turn; `last` runs when none is installed.
+    let chain = |family: &str, set: &dyn Fn(&str) -> String, last: &str| {
+        let mut names = vec![family.to_owned()];
+        names.extend(deckcraft_fonts::substitutes(family).iter().filter(|s| !s.eq_ignore_ascii_case(family)).map(|s| (*s).to_owned()));
+        // One name a line: `\IfFontExistsTF{A}{…}{%` ⏎ `\IfFontExistsTF{B}{…}{%` ⏎ `last}}`.
+        let mut out = String::new();
+        for name in &names {
+            let _ = writeln!(out, "\\IfFontExistsTF{{{name}}}{{{}}}{{%", set(name));
+        }
+        out.push_str(last);
+        out.push_str(&"}".repeat(names.len()));
+        out
+    };
+    let mut tex = String::new();
+    tex.push_str("% The deck's typefaces (LuaLaTeX or XeLaTeX; pdfLaTeX keeps Latin Modern). A typeface that is\n");
+    tex.push_str("% not installed gives way to the next one named, then to Latin Modern.\n");
+    tex.push_str("\\usepackage{iftex}\n\\iftutex\n\\usepackage{fontspec}\n");
+    if !is_latin_modern(body) {
+        let _ = writeln!(tex, "{}", chain(body, &|n| format!("\\setmainfont{{{n}}}\\setsansfont{{{n}}}"), ""));
+    }
+    for (i, f) in others.iter().enumerate() {
+        let m = format!("\\dcfont{}", letters(i));
+        let _ = writeln!(tex, "{}", chain(f, &|n| format!("\\newfontfamily{m}{{{n}}}"), &format!("\\newcommand{m}{{}}")));
+    }
+    if !others.is_empty() {
+        tex.push_str("\\else\n");
+        for i in 0..others.len() {
+            let _ = writeln!(tex, "\\newcommand\\dcfont{}{{}}", letters(i));
+        }
+    }
+    tex.push_str("\\fi\n");
+    tex
 }
 
 /// Steps as an overlay specification: `2-`, `1-3`, `1,3-`.
@@ -134,9 +218,44 @@ fn as_png(bytes: &[u8]) -> Option<Vec<u8>> {
 
 /// `doc` as a beamer document whose pictures are named after `stem`.
 pub fn beamer(doc: &Presentation, stem: &str) -> TexExport {
-    let mut out = Writer { doc, stem, files: Vec::new(), by_media: Vec::new(), notes: Vec::new(), slide: 0, plan: OverlayPlan::default() };
-    let sans = doc.masters.first().is_none_or(|m| deckcraft_tex::is_sans_family(&m.theme.fonts.minor.latin));
+    let minor = doc.masters.first().map(|m| m.theme.fonts.minor.latin.clone()).unwrap_or_default();
+    let sans = doc.masters.first().is_none_or(|_| deckcraft_tex::is_sans_family(&minor));
     let preamble = deckcraft_tex::equation_preamble(doc, sans);
+    // A deck preamble that sets its own typefaces keeps them.
+    let body_font = (!preamble.contains("fontspec")).then_some(minor);
+    let mut out = Writer {
+        doc,
+        stem,
+        files: Vec::new(),
+        by_media: Vec::new(),
+        notes: Vec::new(),
+        slide: 0,
+        plan: OverlayPlan::default(),
+        backdrop: false,
+        body_font,
+        fonts: RefCell::new(Vec::new()),
+    };
+    // The frames first: they gather the typefaces and backdrops the preamble defines.
+    let mut frames = String::new();
+    let mut backdrops: Vec<(String, String)> = Vec::new();
+    for (i, slide) in doc.slides.iter().enumerate() {
+        if slide.hidden {
+            let _ = writeln!(frames, "\n% Slide {} is hidden: left out.", i + 1);
+            continue;
+        }
+        let _ = writeln!(frames, "\n% Slide {}", i + 1);
+        frames.push_str("\\begin{frame}[plain]\n");
+        out.slide = i;
+        // The steps the slide show plays, written out (a `\pause` before a placed block would not
+        // cover it): beamer counts them the same way.
+        out.plan = deckcraft_model::overlay::plan(slide);
+        frame(&mut frames, &mut out, &mut backdrops, slide);
+        let speaker = slide.notes.paragraphs.iter().map(Paragraph::text).collect::<Vec<_>>().join("\n").trim().to_owned();
+        if !speaker.is_empty() {
+            let _ = writeln!(frames, "\\note{{{}}}", escape(&speaker).replace('\n', "\\par "));
+        }
+        frames.push_str("\\end{frame}\n");
+    }
     let mut tex = String::new();
     let _ = writeln!(tex, "% Written by DeckCraft from “{}”.", doc.props.title.replace('\n', " "));
     let _ = writeln!(tex, "% Each shape is placed where it is on its slide (textpos); edit freely.");
@@ -148,6 +267,12 @@ pub fn beamer(doc: &Presentation, stem: &str) -> TexExport {
     let (w, h) = (doc.slide_size.width, doc.slide_size.height);
     let _ = writeln!(tex, "\\geometry{{paperwidth={},paperheight={}}}", bp(w), bp(h));
     tex.push_str("\\setbeamertemplate{navigation symbols}{}\n");
+    if let Some(body) = &out.body_font {
+        let others = out.fonts.borrow();
+        if !is_latin_modern(body) || !others.is_empty() {
+            tex.push_str(&fonts_preamble(body, &others));
+        }
+    }
     tex.push_str("\\usepackage[absolute,overlay]{textpos}\n\\usepackage{tikz}\n\\usetikzlibrary{arrows.meta,fadings}\n");
     let mut charts = false;
     for sl in &doc.slides {
@@ -156,36 +281,95 @@ pub fn beamer(doc: &Presentation, stem: &str) -> TexExport {
     if charts {
         tex.push_str("\\usepackage{pgfplots}\n\\pgfplotsset{compat=1.18}\n");
     }
-    tex.push_str("\\setlength{\\parindent}{0pt}\n\\begin{document}\n");
-    for (i, slide) in doc.slides.iter().enumerate() {
-        if slide.hidden {
-            let _ = writeln!(tex, "\n% Slide {} is hidden: left out.", i + 1);
-            continue;
-        }
-        let _ = writeln!(tex, "\n% Slide {}", i + 1);
-        tex.push_str("\\begin{frame}[plain]\n");
-        out.slide = i;
-        // The steps the slide show plays, written out (a `\pause` before a placed block would not
-        // cover it): beamer counts them the same way.
-        out.plan = deckcraft_model::overlay::plan(slide);
-        frame(&mut tex, &mut out, slide);
-        let speaker = slide.notes.paragraphs.iter().map(Paragraph::text).collect::<Vec<_>>().join("\n").trim().to_owned();
-        if !speaker.is_empty() {
-            let _ = writeln!(tex, "\\note{{{}}}", escape(&speaker).replace('\n', "\\par "));
-        }
-        tex.push_str("\\end{frame}\n");
+    tex.push_str("\\setlength{\\parindent}{0pt}\n");
+    for (i, (body, label)) in backdrops.iter().enumerate() {
+        let _ = writeln!(tex, "% What shows behind the slides of {label}: change it here for all of them.");
+        let _ = write!(tex, "\\newcommand{{\\dcbackdrop{}}}{{%\n{body}}}\n", letters(i));
     }
+    tex.push_str("\\begin{document}\n");
+    tex.push_str(&frames);
     tex.push_str("\\end{document}\n");
     TexExport { tex, files: out.files, notes: out.notes }
 }
 
-/// A slide's shapes, in z-order (reading order for overlays).
-fn frame(tex: &mut String, out: &mut Writer, slide: &Slide) {
+/// A slide's background and shapes, in z-order (reading order for overlays): its own background,
+/// then the layout's macro (`backdrops`: (body, what it is for)), then its shapes.
+fn frame(tex: &mut String, out: &mut Writer, backdrops: &mut Vec<(String, String)>, slide: &Slide) {
     let Some(ctx) = Ctx::for_slide(out.doc, slide) else { return };
+    if slide.background.is_some() {
+        tex.push_str(&background_tex(out, &ctx, Some(slide)));
+    }
+    let body = backdrop_tex(out, &ctx, slide);
+    if !body.is_empty() {
+        let i = backdrops.iter().position(|(b, _)| *b == body).unwrap_or_else(|| {
+            let label = match ctx.layout {
+                Some(l) if !l.name.is_empty() => format!("layout “{}”", l.name.replace('\n', " ")),
+                _ => "its layout".to_owned(),
+            };
+            let label = if slide.background.is_some() { format!("{label} with their own background") } else { label };
+            backdrops.push((body, label));
+            backdrops.len() - 1
+        });
+        let _ = writeln!(tex, "\\dcbackdrop{}", letters(i));
+    }
     for shape in &slide.shapes {
         let x = resolve::xfrm(&ctx, shape);
         shape_tex(tex, out, &ctx, shape, (x.x, x.y, x.w, x.h));
     }
+}
+
+/// The background `slide` shows (its own, else its layout's or master's when `slide` is `None`),
+/// as a block over the whole page; empty for a plain white one.
+fn background_tex(out: &mut Writer, ctx: &Ctx, slide: Option<&Slide>) -> String {
+    let (fill, ph) = resolve::background(ctx, slide);
+    let (w, h) = (out.doc.slide_size.width, out.doc.slide_size.height);
+    let drawing = match &fill {
+        deckcraft_model::style::Fill::Picture(p) => match out.picture(p.media) {
+            Some(file) => format!("\\includegraphics[width={},height={}]{{{file}}}\n", bp(w), bp(h)),
+            None => {
+                out.note("a background picture in a format LaTeX cannot include".to_owned());
+                return String::new();
+            }
+        },
+        _ => {
+            let name = format!("dcbgfade{}", if slide.is_some() { out.slide + 1 } else { 0 });
+            match super::tikz::background(ctx, &fill, ph, w, h, &name) {
+                Some(d) => d,
+                None => return String::new(),
+            }
+        }
+    };
+    format!("% background\n\\begin{{textblock*}}{{{}}}(0bp,0bp)\n{drawing}\\end{{textblock*}}\n", bp(w))
+}
+
+/// What shows behind `slide`'s shapes from its layout and master: the inherited background
+/// (when the slide has none of its own) and the graphics that are not placeholders.
+fn backdrop_tex(out: &mut Writer, ctx: &Ctx, slide: &Slide) -> String {
+    let mut tex = String::new();
+    if slide.background.is_none() {
+        tex.push_str(&background_tex(out, ctx, None));
+    }
+    // Their shape ids are their own: the slide's overlays do not apply to them.
+    let plan = std::mem::take(&mut out.plan);
+    out.backdrop = true;
+    let (show_layout, show_master) = resolve::show_master_shapes(slide, ctx.layout);
+    if show_master {
+        let mctx = Ctx::for_master(out.doc, ctx.master);
+        for s in ctx.master.shapes.iter().filter(|s| s.ph.is_none()) {
+            let x = resolve::xfrm(&mctx, s);
+            shape_tex(&mut tex, out, &mctx, s, (x.x, x.y, x.w, x.h));
+        }
+    }
+    if show_layout && let Some(l) = ctx.layout {
+        let lctx = Ctx::for_layout(out.doc, ctx.master, l);
+        for s in l.shapes.iter().filter(|s| s.ph.is_none()) {
+            let x = resolve::xfrm(&lctx, s);
+            shape_tex(&mut tex, out, &lctx, s, (x.x, x.y, x.w, x.h));
+        }
+    }
+    out.backdrop = false;
+    out.plan = plan;
+    tex
 }
 
 /// A shape at (x, y, w, h) on the slide.
@@ -218,7 +402,7 @@ fn shape_tex(tex: &mut String, out: &mut Writer, ctx: &Ctx, shape: &Shape, (x, y
                 None => format!("% video “{name}”{link}\n"),
             }
         }
-        ShapeKind::Table(t) => table_tex(t, w),
+        ShapeKind::Table(t) => table_tex(out, ctx, shape, t, w),
         ShapeKind::Chart(c) => match super::tikz::chart(ctx, c, w, h) {
             Some(drawing) => drawing,
             // Chart types without a pgfplots counterpart here: DeckCraft's own drawing of it.
@@ -295,6 +479,10 @@ fn round(v: f64) -> String {
 
 /// DeckCraft's drawing of shape `shape` (a chart) on the slide being written, as a PNG file.
 fn chart_picture(out: &mut Writer, shape: &Shape) -> Option<String> {
+    // (A layout's or master's chart is not the slide's to draw.)
+    if out.backdrop {
+        return None;
+    }
     let slide = out.doc.slides.get(out.slide)?;
     let image = deckcraft_render::render_shape(out.doc, slide, shape.id, 3.0)?;
     let name = format!("{}-{}.png", out.stem, out.files.len() + 1);
@@ -323,16 +511,32 @@ fn wrap(steps: Option<&str>, only: bool, alert: Option<&str>) -> (String, String
 }
 
 /// A table as a tabular of its cells' text, its columns sharing the width.
-fn table_tex(t: &deckcraft_model::table::Table, w: f64) -> String {
+fn table_tex(out: &Writer, ctx: &Ctx, shape: &Shape, t: &deckcraft_model::table::Table, w: f64) -> String {
     let cols = t.rows.first().map_or(0, |r| r.cells.len()).max(1);
-    let mut out = format!("\\begin{{tabular}}{{{}}}\n", format!("p{{{}}}", bp(w / cols as f64 - 12.0)).repeat(cols));
+    let mut tex = format!("\\begin{{tabular}}{{{}}}\n", format!("p{{{}}}", bp(w / cols as f64 - 12.0)).repeat(cols));
     for row in &t.rows {
-        let cells: Vec<String> =
-            row.cells.iter().map(|c| escape(&c.text.paragraphs.iter().map(Paragraph::text).collect::<Vec<_>>().join(" "))).collect();
-        let _ = writeln!(out, "{} \\\\", cells.join(" & "));
+        // A cell's paragraphs, each with its runs (equations as LaTeX) at its size.
+        let cells: Vec<String> = row
+            .cells
+            .iter()
+            .map(|c| {
+                let paras: Vec<String> = c
+                    .text
+                    .paragraphs
+                    .iter()
+                    .filter(|p| !p.runs.is_empty())
+                    .map(|p| {
+                        let size = p.runs.iter().find_map(|r| resolve::run(ctx, shape, p, &r.props).size).unwrap_or(18.0);
+                        format!("{{\\fontsize{{{}}}{{{}}}\\selectfont {}}}", round(size), round(size * 1.2), runs_tex(out, ctx, shape, p, size, 1.0))
+                    })
+                    .collect();
+                paras.join("\\newline ")
+            })
+            .collect();
+        let _ = writeln!(tex, "{} \\\\", cells.join(" & "));
     }
-    out.push_str("\\end{tabular}\n");
-    out
+    tex.push_str("\\end{tabular}\n");
+    tex
 }
 
 /// The list a paragraph is an item of: `itemize`, `enumerate` or none.
@@ -346,7 +550,6 @@ fn list_of(bullet: &Option<Bullet>) -> Option<&'static str> {
 
 /// A text body: its paragraphs with their lists, sizes, alignment and overlays.
 fn text_tex(w: &Writer, ctx: &Ctx, shape: &Shape, body: &TextBody) -> String {
-    let doc = w.doc;
     let mut out = String::new();
     // The lists open around the current paragraph: (environment, level).
     let mut open: Vec<(&'static str, u8)> = Vec::new();
@@ -391,7 +594,7 @@ fn text_tex(w: &Writer, ctx: &Ctx, shape: &Shape, body: &TextBody) -> String {
             _ => 1.0,
         };
         let size = size * scale;
-        let text = runs_tex(doc, ctx, shape, p, size, scale);
+        let text = runs_tex(w, ctx, shape, p, size, scale);
         let sized = format!("\\fontsize{{{}}}{{{}}}\\selectfont ", round(size), round(size * 1.2));
         // PowerPoint's spacing around paragraphs: points, or a share of a line.
         let line = size * 1.2;
@@ -445,8 +648,19 @@ fn out_index(body: &TextBody, p: &Paragraph) -> usize {
 }
 
 /// A paragraph's runs: text with its weight, slant, underline and colour; equations; references.
-fn runs_tex(_doc: &Presentation, ctx: &Ctx, shape: &Shape, p: &Paragraph, para_size: f64, scale: f64) -> String {
+fn runs_tex(w: &Writer, ctx: &Ctx, shape: &Shape, p: &Paragraph, para_size: f64, scale: f64) -> String {
     let mut out = String::new();
+    // The paragraph's typeface (its first text run's) is switched to once, at its start.
+    let family = |props: &deckcraft_model::text::RunProps| resolve::font_family(ctx, props);
+    let para_family = p
+        .runs
+        .iter()
+        .find(|r| matches!(r.kind, RunKind::Text) && !r.content().trim().is_empty())
+        .map(|r| family(&resolve::run(ctx, shape, p, &r.props)))
+        .unwrap_or_default();
+    if let Some(switch) = w.font_switch(&para_family) {
+        let _ = write!(out, "{switch} ");
+    }
     for r in &p.runs {
         match &r.kind {
             RunKind::Equation { latex, display, numbered } => {
@@ -498,6 +712,12 @@ fn runs_tex(_doc: &Presentation, ctx: &Ctx, shape: &Shape, p: &Paragraph, para_s
                 {
                     s = format!("{{\\fontsize{{{}}}{{{}}}\\selectfont {s}}}", round(size), round(size * 1.2));
                 }
+                // A run in another typeface than its paragraph's (`\\rmfamily`: the body text's).
+                let own = family(&props);
+                if w.body_font.is_some() && !own.eq_ignore_ascii_case(&para_family) {
+                    let switch = w.font_switch(&own).unwrap_or_else(|| "\\rmfamily".to_owned());
+                    s = format!("{{{switch} {s}}}");
+                }
                 out.push_str(&s);
             }
         }
@@ -537,5 +757,42 @@ mod tests {
         assert!(tex.contains("% \\pause"));
         assert!(tex.contains("\\alert<3>{"));
         assert!(tex.contains("\\begin{textblock*}"));
+    }
+
+    #[test]
+    fn master_graphics_backgrounds_and_typefaces_carry_over() {
+        let mut s = Session::with_new();
+        s.execute("slide.new", &json!({"layout": "titleOnly", "title": "Second"})).unwrap();
+        s.execute("insert.textBox", &json!({"rect": [40, 200, 400, 80]})).unwrap();
+        s.execute("text.insert", &json!({"text": "In Georgia"})).unwrap();
+        s.execute("text.select", &json!({"anchor": [0, 0], "caret": [0, 10]})).unwrap();
+        s.execute("format.font", &json!({"family": "Georgia"})).unwrap();
+        s.execute("shape.insert", &json!({"preset": "rect", "rect": [0, 90, 960, 2]})).unwrap();
+        let mut doc = deckcraft_model::Presentation::clone(&s.doc().unwrap().doc);
+        // A rule on the master, a coloured master background.
+        let mut rule = doc.slides[1].shapes.last().unwrap().clone();
+        rule.name = "Rule".into();
+        let master = std::sync::Arc::make_mut(&mut doc.masters[0]);
+        master.shapes.push(rule);
+        let fill = deckcraft_model::Fill::solid(deckcraft_model::ColorRef::rgb(deckcraft_model::Rgba { r: 20, g: 40, b: 90, a: 255 }));
+        master.background = Some(deckcraft_model::Background::Fill { fill });
+        for l in &mut master.layouts {
+            l.background = None;
+        }
+        let tex = beamer(&doc, "deck").tex;
+        let (preamble, body) = tex.split_once("\\begin{document}").unwrap();
+        // The backdrop is defined once, before the document, and called by every frame.
+        assert!(preamble.contains("\\newcommand{\\dcbackdropA}"));
+        assert!(preamble.contains("% background") && preamble.contains("% Rule"));
+        let frames = body.matches("\\begin{frame}").count();
+        assert!(frames >= 2);
+        assert_eq!(body.matches("\\dcbackdrop").count(), frames, "each frame draws what is behind it");
+        // A slide that hides the master graphics keeps the background alone: another macro.
+        std::sync::Arc::make_mut(&mut doc.slides[1]).show_master_shapes = false;
+        let tex = beamer(&doc, "deck").tex;
+        assert!(tex.contains("\\newcommand{\\dcbackdropB}"));
+        // The run in another typeface switches to it, defined only if the font is installed.
+        assert!(preamble.contains("\\IfFontExistsTF{Georgia}{\\newfontfamily\\dcfontA{Georgia}}"));
+        assert!(body.contains("\\dcfontA In Georgia") || body.contains("\\dcfontA \\textcolor"));
     }
 }
