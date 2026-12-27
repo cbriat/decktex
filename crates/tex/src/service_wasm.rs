@@ -45,3 +45,7 @@ pub(crate) fn set_notify(_f: Arc<dyn Fn() + Send + Sync>) {}
 pub(crate) fn worker_entry() -> Option<std::process::ExitCode> {
     None
 }
+
+pub(crate) fn compile_pdf(_main: &str, _files: &[(String, Vec<u8>)]) -> Result<Vec<u8>, String> {
+    Err("LaTeX documents are not typeset in the browser version yet".to_owned())
+}

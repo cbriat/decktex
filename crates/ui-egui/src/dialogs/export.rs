@@ -57,6 +57,8 @@ fn rows(n: i64) -> Vec<Param> {
                     ("outline", "Outline (.txt)"),
                     ("gif", "Animated GIF (.gif)"),
                     ("rtf", "Outline/RTF (.rtf)"),
+                    ("tex", "LaTeX beamer source (.tex, pictures beside it)"),
+                    ("texpdf", "PDF typeset by LaTeX (.pdf)"),
                 ]),
                 Some("pdf".into()),
             ),

@@ -38,7 +38,7 @@ pub fn specs() -> Vec<CommandSpec> {
         cmd!(noundo "file.saveAs", "Save As…", ["File"], Some("Cmd+Shift+S"), "{path, format?: deckcraft|pptx|potx|ppsx}", has_doc, save_as),
         cmd!(noundo "file.saveTemplate", "Save as Template…", ["File"], None, "{path}", has_doc, save_as),
         cmd!(query "file.saveBytes", "Save to Data", [], None, "{format?: deckcraft|pptx|potx|ppsx|outline|txt|rtf|pdf|gif} → {data: base64}", has_doc, save_bytes_cmd),
-        cmd!(noundo "file.export", "Export…", ["File"], None, "{path, format?: png|jpeg|pptx|deckcraft|outline|txt|rtf|pdf|gif (else by path), slide?: index, all?: bool, scale?: px per pt, layout?: slides|notes|handouts (pdf), perPage?: 1|2|3|4|6|9, paper?: letter|a4|legal|a3 (pdf), orientation?: portrait|landscape (pdf), dpi?, slides?: [index]|range (\"1-3,5\"), includeHidden?, textLayer?, frame?, steps?: bool (pdf slides: a page per click step, as beamer pages its overlays), transparentBackground?: bool (png: leave the slide background out), width?: px 16-3840|small|medium|large|extraLarge (gif), secondsPerSlide?: 0.1-600 (gif; 5), loop?: bool (gif; true: forever)} → {path, bytes} or {files} (png, jpeg; files carry the format's extension when path has none); gif adds frames, width, height, secondsPerSlide", has_doc, export),
+        cmd!(noundo "file.export", "Export…", ["File"], None, "{path, format?: png|jpeg|pptx|deckcraft|outline|txt|rtf|pdf|gif|tex (a beamer document and its pictures beside it)|texpdf (PDF typeset by TeX from that document) (else by path), slide?: index, all?: bool, scale?: px per pt, layout?: slides|notes|handouts (pdf), perPage?: 1|2|3|4|6|9, paper?: letter|a4|legal|a3 (pdf), orientation?: portrait|landscape (pdf), dpi?, slides?: [index]|range (\"1-3,5\"), includeHidden?, textLayer?, frame?, steps?: bool (pdf slides: a page per click step, as beamer pages its overlays), transparentBackground?: bool (png: leave the slide background out), width?: px 16-3840|small|medium|large|extraLarge (gif), secondsPerSlide?: 0.1-600 (gif; 5), loop?: bool (gif; true: forever)} → {path, bytes} or {files} (png, jpeg; files carry the format's extension when path has none); gif adds frames, width, height, secondsPerSlide", has_doc, export),
         cmd!(
             query "file.info",
             "Info",
@@ -591,13 +591,25 @@ pub fn settle_latex(doc: &Presentation) {
     }
 }
 
+/// The presentation as a beamer document (`stem.tex`) and its pictures (`stem-1.png`…).
+pub fn tex_files(doc: &Presentation, stem: &str) -> Vec<(String, Vec<u8>)> {
+    let out = super::texexport::beamer(doc, stem);
+    std::iter::once((format!("{stem}.tex"), out.tex.into_bytes())).chain(out.files).collect()
+}
+
+/// The presentation's beamer document typeset by TeX, as PDF.
+pub fn tex_pdf_bytes(doc: &Presentation) -> Result<Vec<u8>> {
+    let out = super::texexport::beamer(doc, "slides");
+    deckcraft_tex::compile_pdf(&out.tex, &out.files).map_err(|e| EngineError::Other(format!("TeX could not typeset the presentation: {e}")))
+}
+
 pub fn pdf_bytes(doc: &Presentation, p: &Value) -> Result<Vec<u8>> {
     settle_latex(doc);
     deckcraft_pdf::export(doc, &pdf_options(p, doc.slides.len())?).map_err(|e| EngineError::Other(e.to_string()))
 }
 
 /// The output extensions [`format_for_path`] maps to a writer of that format.
-pub const WRITABLE_EXTENSIONS: &[&str] = &["deckcraft", "pptx", "potx", "ppsx", "pdf", "png", "jpg", "jpeg", "gif", "txt", "md", "rtf"];
+pub const WRITABLE_EXTENSIONS: &[&str] = &["deckcraft", "pptx", "potx", "ppsx", "pdf", "png", "jpg", "jpeg", "gif", "txt", "md", "rtf", "tex"];
 
 /// The format a file named `path` is written in, or `None` when its extension names no format
 /// DeckCraft writes (`.odp`, `.svg`, no extension …): [`format_for_path`] would save
@@ -664,7 +676,7 @@ fn same_output_format(path: &str, path_format: &str, format: &str) -> bool {
     }
     let lower = path.to_ascii_lowercase();
     (lower.ends_with(".txt") && matches!((path_format, format), ("outline", "txt") | ("txt", "outline")))
-        || matches!((path_format, format), ("jpeg", "jpg") | ("jpg", "jpeg"))
+        || matches!((path_format, format), ("jpeg", "jpg") | ("jpg", "jpeg") | ("pdf", "texpdf"))
 }
 
 /// Whether an explicit export format may be written under `path`. A path with no extension
@@ -712,6 +724,8 @@ pub fn format_for_path(path: &str) -> &'static str {
         "outline"
     } else if l.ends_with(".rtf") {
         "rtf"
+    } else if l.ends_with(".tex") {
+        "tex"
     } else {
         "deckcraft"
     }
@@ -894,6 +908,24 @@ fn export(s: &mut Session, p: &Value) -> Result<Value> {
         }
         "pdf" => {
             let bytes = pdf_bytes(&st.doc, p)?;
+            write_file(&path, &bytes)?;
+            Ok(json!({"path": path, "bytes": bytes.len()}))
+        }
+        "tex" => {
+            // The document and its pictures, side by side.
+            let stem = std::path::Path::new(&path).file_stem().map_or_else(|| "slides".to_owned(), |s| s.to_string_lossy().into_owned());
+            let out = super::texexport::beamer(&st.doc, &stem);
+            write_file(&path, out.tex.as_bytes())?;
+            let mut written = vec![path.clone()];
+            for (name, bytes) in &out.files {
+                let beside = std::path::Path::new(&path).with_file_name(name).to_string_lossy().into_owned();
+                write_file(&beside, bytes)?;
+                written.push(beside);
+            }
+            Ok(json!({"path": path, "files": written, "notes": out.notes}))
+        }
+        "texpdf" => {
+            let bytes = tex_pdf_bytes(&st.doc)?;
             write_file(&path, &bytes)?;
             Ok(json!({"path": path, "bytes": bytes.len()}))
         }

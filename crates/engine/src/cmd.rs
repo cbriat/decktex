@@ -18,6 +18,7 @@ pub mod latex;
 pub mod media;
 pub mod merge;
 pub mod overlay;
+
 pub mod picture_style;
 pub mod points;
 pub mod recolor;
@@ -29,6 +30,7 @@ pub mod shape;
 pub mod slide;
 pub mod smartart;
 pub mod table;
+pub mod texexport;
 pub mod text;
 pub mod three_d;
 pub mod transition;

@@ -269,6 +269,8 @@ impl SlideApp {
             "rtf" => ("rtf", "rtf", false),
             "deckcraft" => ("deckcraft", "deckcraft", false),
             "gif" => ("gif", "gif", false),
+            "tex" => ("tex", "tex", false),
+            "texpdf" => ("pdf", "texpdf", false),
             other => {
                 let message = crate::i18n::Message::Fmt("DeckCraft can't export “{format}”", vec![("format", other.to_string())]);
                 let reason = message.english();
@@ -282,10 +284,15 @@ impl SlideApp {
                 let transparent = extra.get("transparentBackground").and_then(Value::as_bool).unwrap_or(false);
                 web_image_files(&doc, slide, all, &title, ext, transparent)
             }
+            "tex" => {
+                let stem = suggested.strip_suffix(".tex").unwrap_or(&suggested).to_owned();
+                deckcraft_engine::cmd::file::tex_files(&doc, &stem)
+            }
             _ => {
                 let bytes = match format {
                     "pdf" => deckcraft_engine::cmd::file::pdf_bytes(&doc, &extra),
                     "gif" => deckcraft_engine::cmd::file::gif_bytes(&doc, &extra),
+                    "texpdf" => deckcraft_engine::cmd::file::tex_pdf_bytes(&doc),
                     other => save_bytes(&doc, other),
                 };
                 match bytes {

@@ -354,3 +354,41 @@ fn typeset(worker: &mut Option<retex::Worker>, job: &Job) -> Vec<BoxResult> {
     }
     out
 }
+
+/// Typesets a whole LaTeX document `main` (with `files` written beside it) to PDF, in a TeX
+/// engine of its own: the PDF, or TeX's first errors.
+pub(crate) fn compile_pdf(main: &str, files: &[(String, Vec<u8>)]) -> Result<Vec<u8>, String> {
+    static COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("deckcraft-tex-pdf-{}-{n}", std::process::id()));
+    let write = || -> std::io::Result<()> {
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(dir.join("main.tex"), main)?;
+        for (name, bytes) in files {
+            // Only plain names beside the document.
+            if name.contains(['/', '\\']) || name.starts_with('.') {
+                continue;
+            }
+            std::fs::write(dir.join(name), bytes)?;
+        }
+        Ok(())
+    };
+    let result = (|| {
+        write().map_err(|e| format!("The LaTeX document cannot be written in {}: {e}", dir.display()))?;
+        let mut config = retex::WorkerConfig::new();
+        config.program = Some(std::env::current_exe().map_err(|e| format!("The TeX engine cannot start: {e}"))?);
+        config.downloads = retex::Downloads::Never;
+        let worker = retex::Worker::spawn(config).map_err(|e| format!("The TeX engine cannot start: {e}"))?;
+        let request =
+            retex::BuildRequest { options: retex::Retex::new().timeout(Duration::from_secs(600)), ..retex::BuildRequest::new(&dir, "main.tex") };
+        let doc = worker.build(request).map_err(|e| format!("The TeX engine failed: {e}"))?.wait().result.map_err(|e| format!("{e}"))?;
+        let errors: Vec<String> =
+            doc.diagnostics().iter().filter(|d| d.severity == retex::Severity::Error).take(3).map(|d| d.message.clone()).collect();
+        if doc.pdf().is_empty() {
+            return Err(if errors.is_empty() { "TeX made no PDF".to_owned() } else { errors.join("; ") });
+        }
+        Ok(doc.pdf().to_vec())
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    result
+}

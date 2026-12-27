@@ -254,6 +254,12 @@ pub fn equation(preamble: &str, latex: &str, size_pt: f64, display: bool) -> EqL
 /// What an equation with no LaTeX shows (plain LaTeX, so any preamble typesets it).
 const EMPTY_EQUATION: &str = "\\fbox{\\phantom{x}}";
 
+/// Typesets a whole LaTeX document `main`, with `files` (plain names) beside it, to PDF: the PDF
+/// or TeX's first errors. Blocks until TeX is done.
+pub fn compile_pdf(main: &str, files: &[(String, Vec<u8>)]) -> Result<Vec<u8>, String> {
+    service::compile_pdf(main, files)
+}
+
 /// Changes whenever new results arrive.
 pub fn generation() -> u64 {
     service::generation()
