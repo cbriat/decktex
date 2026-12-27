@@ -10,6 +10,8 @@
 mod bevel;
 mod camera;
 mod chart;
+/// The colours charts draw their series and pie slices in (for other renderings of a chart).
+pub use chart::{pie_slice_color, series_color, series_fill, series_line};
 mod chartex;
 mod colr;
 mod extrude;

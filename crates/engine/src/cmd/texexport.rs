@@ -148,7 +148,14 @@ pub fn beamer(doc: &Presentation, stem: &str) -> TexExport {
     let (w, h) = (doc.slide_size.width, doc.slide_size.height);
     let _ = writeln!(tex, "\\geometry{{paperwidth={},paperheight={}}}", bp(w), bp(h));
     tex.push_str("\\setbeamertemplate{navigation symbols}{}\n");
-    tex.push_str("\\usepackage[absolute,overlay]{textpos}\n");
+    tex.push_str("\\usepackage[absolute,overlay]{textpos}\n\\usepackage{tikz}\n\\usetikzlibrary{arrows.meta,fadings}\n");
+    let mut charts = false;
+    for sl in &doc.slides {
+        deckcraft_model::walk(&sl.shapes, &mut |sh, _| charts |= matches!(sh.kind, ShapeKind::Chart(_)));
+    }
+    if charts {
+        tex.push_str("\\usepackage{pgfplots}\n\\pgfplotsset{compat=1.18}\n");
+    }
     tex.push_str("\\setlength{\\parindent}{0pt}\n\\begin{document}\n");
     for (i, slide) in doc.slides.iter().enumerate() {
         if slide.hidden {
@@ -212,16 +219,39 @@ fn shape_tex(tex: &mut String, out: &mut Writer, ctx: &Ctx, shape: &Shape, (x, y
             }
         }
         ShapeKind::Table(t) => table_tex(t, w),
-        ShapeKind::Shape | ShapeKind::Connector { .. } => match &shape.text {
-            Some(t) if t.latex.is_some() => t.latex.as_ref().map(|l| format!("{}\n", l.source.trim_end())).unwrap_or_default(),
-            Some(t) if !t.is_empty() => text_tex(out, ctx, shape, t),
-            _ => {
-                if shape.ph.is_none() && !matches!(shape.kind, ShapeKind::Connector { .. }) {
-                    let _ = writeln!(tex, "% shape “{name}” (drawing only) left out");
+        ShapeKind::Chart(c) => match super::tikz::chart(ctx, c, w, h) {
+            Some(drawing) => drawing,
+            // Chart types without a pgfplots counterpart here: DeckCraft's own drawing of it.
+            None => match chart_picture(out, shape) {
+                Some(file) => {
+                    format!("% chart “{name}” ({:?}) as a picture\n\\includegraphics[width={},height={}]{{{file}}}\n", c.kind, bp(w), bp(h))
                 }
-                return;
-            }
+                None => {
+                    out.note(format!("chart “{name}” left out"));
+                    format!("% chart “{name}” left out\n")
+                }
+            },
         },
+        ShapeKind::Shape | ShapeKind::Connector { .. } => {
+            // The outline, fill and line (TikZ) under the text.
+            if let Some(drawing) = super::tikz::shape(ctx, shape, w, h) {
+                let _ = writeln!(tex, "% {name} (drawing)");
+                if paused {
+                    tex.push_str("% \\pause\n");
+                }
+                let (open, close) = wrap(out.steps(shape.id, None).as_deref(), false, None);
+                let _ = writeln!(tex, "\\begin{{textblock*}}{{{}}}({},{})", bp(w), bp(x), bp(y));
+                tex.push_str(&open);
+                tex.push_str(&drawing);
+                tex.push_str(&close);
+                tex.push_str("\\end{textblock*}\n");
+            }
+            match &shape.text {
+                Some(t) if t.latex.is_some() => t.latex.as_ref().map(|l| format!("{}\n", l.source.trim_end())).unwrap_or_default(),
+                Some(t) if !t.is_empty() => text_tex(out, ctx, shape, t),
+                _ => return,
+            }
+        }
         _ => {
             let _ = writeln!(tex, "% “{name}” has no LaTeX counterpart here: left out");
             out.note(format!("“{name}” left out"));
@@ -239,7 +269,20 @@ fn shape_tex(tex: &mut String, out: &mut Writer, ctx: &Ctx, shape: &Shape, (x, y
     }
     // (`textblock*` takes lengths: its width and where its top-left corner goes on the page.)
     let _ = writeln!(tex, "\\begin{{textblock*}}{{{}}}({},{})", bp(bw), bp(bx), bp(by));
-    let (open, close) = wrap(out.steps(shape.id, None).as_deref(), false, out.alert(shape.id, None).as_deref());
+    let (mut open, mut close) = wrap(out.steps(shape.id, None).as_deref(), false, out.alert(shape.id, None).as_deref());
+    // Text the shape centres or sets at its bottom: a box as tall as its text area.
+    let anchor = match b.anchor {
+        Some(deckcraft_model::text::Anchor::Middle) => Some("c"),
+        Some(deckcraft_model::text::Anchor::Bottom) => Some("b"),
+        _ => None,
+    };
+    if let Some(pos) = anchor.filter(|_| matches!(shape.kind, ShapeKind::Shape | ShapeKind::Connector { .. }))
+        && shape.text.as_ref().is_some_and(|t| !t.is_empty())
+    {
+        let tall = (h - t - b.inset_b.unwrap_or(3.6)).max(1.0);
+        open.push_str(&format!("\\begin{{minipage}}[t][{}][{pos}]{{{}}}\n", bp(tall), bp(bw)));
+        close.insert_str(0, "\\end{minipage}\n");
+    }
     tex.push_str(&open);
     tex.push_str(&body);
     tex.push_str(&close);
@@ -250,7 +293,17 @@ fn round(v: f64) -> String {
     format!("{}", (v * 100.0).round() / 100.0)
 }
 
-/// What a shape's or paragraph's specification and alert put around it.
+/// DeckCraft's drawing of shape `shape` (a chart) on the slide being written, as a PNG file.
+fn chart_picture(out: &mut Writer, shape: &Shape) -> Option<String> {
+    let slide = out.doc.slides.get(out.slide)?;
+    let image = deckcraft_render::render_shape(out.doc, slide, shape.id, 3.0)?;
+    let name = format!("{}-{}.png", out.stem, out.files.len() + 1);
+    out.files.push((name.clone(), image.to_png()));
+    Some(name)
+}
+
+/// What steps (`\onslide`, or `\only` when hidden text takes no room) and an alert put around a
+/// shape's or paragraph's text.
 fn wrap(steps: Option<&str>, only: bool, alert: Option<&str>) -> (String, String) {
     let mut open = String::new();
     let mut close = String::new();
@@ -324,7 +377,6 @@ fn text_tex(w: &Writer, ctx: &Ctx, shape: &Shape, body: &TextBody) -> String {
         let steps = w.steps(shape.id, Some(pi));
         let alert = w.alert(shape.id, Some(pi));
         let only = w.plan.collapsing.contains(&(shape.id, pi));
-        let text = runs_tex(doc, ctx, shape, p);
         let size = p
             .runs
             .iter()
@@ -333,6 +385,13 @@ fn text_tex(w: &Writer, ctx: &Ctx, shape: &Shape, body: &TextBody) -> String {
             .or_else(|| Some(resolve::run(ctx, shape, p, &p.end_props)))
             .and_then(|r| r.size)
             .unwrap_or(18.0);
+        // Shrink-to-fit text is set at the size the slide shows it.
+        let scale = match &body.body.autofit {
+            Some(deckcraft_model::text::AutoFit::Shrink { font_scale: Some(f), .. }) if *f > 0.0 => *f,
+            _ => 1.0,
+        };
+        let size = size * scale;
+        let text = runs_tex(doc, ctx, shape, p, size, scale);
         let sized = format!("\\fontsize{{{}}}{{{}}}\\selectfont ", round(size), round(size * 1.2));
         // PowerPoint's spacing around paragraphs: points, or a share of a line.
         let line = size * 1.2;
@@ -386,7 +445,7 @@ fn out_index(body: &TextBody, p: &Paragraph) -> usize {
 }
 
 /// A paragraph's runs: text with its weight, slant, underline and colour; equations; references.
-fn runs_tex(_doc: &Presentation, ctx: &Ctx, shape: &Shape, p: &Paragraph) -> String {
+fn runs_tex(_doc: &Presentation, ctx: &Ctx, shape: &Shape, p: &Paragraph, para_size: f64, scale: f64) -> String {
     let mut out = String::new();
     for r in &p.runs {
         match &r.kind {
@@ -432,6 +491,12 @@ fn runs_tex(_doc: &Presentation, ctx: &Ctx, shape: &Shape, p: &Paragraph) -> Str
                 let c = resolve::text_color(ctx, &props);
                 if (c.r, c.g, c.b) != (0, 0, 0) {
                     s = format!("\\textcolor[RGB]{{{},{},{}}}{{{s}}}", c.r, c.g, c.b);
+                }
+                // A run of another size than its paragraph's first.
+                if let Some(size) = props.size.map(|v| v * scale)
+                    && (size - para_size).abs() > 0.1
+                {
+                    s = format!("{{\\fontsize{{{}}}{{{}}}\\selectfont {s}}}", round(size), round(size * 1.2));
                 }
                 out.push_str(&s);
             }

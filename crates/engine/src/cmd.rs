@@ -33,6 +33,7 @@ pub mod table;
 pub mod texexport;
 pub mod text;
 pub mod three_d;
+mod tikz;
 pub mod transition;
 pub mod zoom;
 
