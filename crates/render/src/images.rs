@@ -29,7 +29,8 @@ struct Entry {
 
 #[derive(Default)]
 struct Cache {
-    map: HashMap<(usize, u32, u64), Entry>,
+    /// Decoded pictures by (bytes address, size bucket, adjustments, page).
+    map: HashMap<(usize, u32, u64, usize), Entry>,
     bytes: usize,
     clock: u64,
     /// Failed sources by address; each holds its bytes so the address can't be reused while it
@@ -122,11 +123,12 @@ fn duotone_rgb(a: &PictureAdjust) -> Option<(deckcraft_color::Rgba, deckcraft_co
 /// Decode encoded bytes (PNG, JPEG, GIF, WebP, BMP, TIFF; WMF, EMF, SVG and PDF drawn at
 /// [`crate::metafile::DEFAULT_SIDE`]) to straight RGBA.
 pub fn decode(bytes: &[u8]) -> Option<image::RgbaImage> {
-    decode_at(bytes, crate::metafile::DEFAULT_SIDE)
+    decode_at(bytes, crate::metafile::DEFAULT_SIDE, 0)
 }
 
-/// [`decode`], with a metafile or an SVG drawn with its longer side `side` px.
-fn decode_at(bytes: &[u8], side: u32) -> Option<image::RgbaImage> {
+/// [`decode`], with a metafile or an SVG drawn with its longer side `side` px, and of a PDF its
+/// page `page`.
+fn decode_at(bytes: &[u8], side: u32, page: usize) -> Option<image::RgbaImage> {
     if bytes.len() > 512 << 20 {
         return None;
     }
@@ -137,7 +139,7 @@ fn decode_at(bytes: &[u8], side: u32) -> Option<image::RgbaImage> {
         return crate::svg::rasterize(bytes, side);
     }
     if crate::pdfpic::is_pdf(bytes) {
-        return crate::pdfpic::rasterize(bytes, side);
+        return crate::pdfpic::rasterize_page(bytes, side, page);
     }
     decode_raster(bytes, MAX_RGBA)
 }
@@ -189,6 +191,11 @@ fn decode_raster(bytes: &[u8], max: u64) -> Option<image::RgbaImage> {
 /// pixel size, scaled by the resolution it records (PNG `pHYs`, JPEG JFIF density) when that
 /// isn't 96 dpi, as PowerPoint sizes pictures; an SVG, its own size. `None` for metafiles and anything unreadable.
 pub fn natural_size(bytes: &[u8]) -> Option<(f64, f64)> {
+    page_natural_size(bytes, 0)
+}
+
+/// [`natural_size`] of page `page` of a PDF picture (any other picture has only the one).
+pub fn page_natural_size(bytes: &[u8], page: usize) -> Option<(f64, f64)> {
     if crate::metafile::is_metafile(bytes) {
         return None;
     }
@@ -196,7 +203,7 @@ pub fn natural_size(bytes: &[u8]) -> Option<(f64, f64)> {
         return crate::svg::natural_size(bytes);
     }
     if crate::pdfpic::is_pdf(bytes) {
-        return crate::pdfpic::natural_size(bytes);
+        return crate::pdfpic::page_natural_size(bytes, page);
     }
     let (w, h) = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?.into_dimensions().ok()?;
     if w == 0 || h == 0 {
@@ -332,24 +339,25 @@ fn png_crc(data: &[u8]) -> u32 {
     !c
 }
 
-/// A premultiplied pixmap of the picture, downsampled so its longer side is near `want` px.
-pub fn decode_for(bytes: &Arc<Vec<u8>>, want: f64, adj: &PictureAdjust) -> Option<Arc<Pixmap>> {
-    decode_cached(bytes, want, adj).map(|(pm, _)| pm)
+/// A premultiplied pixmap of the picture, downsampled so its longer side is near `want` px: of a
+/// PDF picture its page `page` (any other picture has only the one).
+pub fn decode_page_for(bytes: &Arc<Vec<u8>>, want: f64, adj: &PictureAdjust, page: usize) -> Option<Arc<Pixmap>> {
+    decode_cached(bytes, want, adj, page).map(|(pm, _)| pm)
 }
 
 /// A picture marker contributes no painted extent if every pixel is transparent.
 pub(crate) fn decode_visible_marker(bytes: &Arc<Vec<u8>>, want: f64) -> Option<Arc<Pixmap>> {
-    decode_cached(bytes, want, &PictureAdjust::default()).and_then(|(pm, visible)| visible.then_some(pm))
+    decode_cached(bytes, want, &PictureAdjust::default(), 0).and_then(|(pm, visible)| visible.then_some(pm))
 }
 
-fn decode_cached(bytes: &Arc<Vec<u8>>, want: f64, adj: &PictureAdjust) -> Option<(Arc<Pixmap>, bool)> {
+fn decode_cached(bytes: &Arc<Vec<u8>>, want: f64, adj: &PictureAdjust, page: usize) -> Option<(Arc<Pixmap>, bool)> {
     let addr = Arc::as_ptr(bytes) as usize;
     if with(|c| c.is_bad(addr, bytes)) {
         return None;
     }
     // Power-of-two size buckets so zooming doesn't re-decode every frame.
     let bucket = (want.max(16.0).log2().ceil() as u32).min(15);
-    let key = (addr, bucket, adjust_key(adj));
+    let key = (addr, bucket, adjust_key(adj), page);
     if let Some(decoded) = with(|c| {
         c.clock += 1;
         let clock = c.clock;
@@ -361,7 +369,7 @@ fn decode_cached(bytes: &Arc<Vec<u8>>, want: f64, adj: &PictureAdjust) -> Option
         return Some(decoded);
     }
     let target = 1u32 << bucket;
-    let Some(mut img) = decode_at(bytes, target) else {
+    let Some(mut img) = decode_at(bytes, target, page) else {
         with(|c| c.mark_bad(addr, bytes));
         return None;
     };
@@ -702,11 +710,11 @@ mod tests {
     #[test]
     fn invalid_pictures_fail_and_valid_ones_still_decode_and_cache() {
         let bad = Arc::new(b"not a picture at all".to_vec());
-        assert!(decode_for(&bad, 64.0, &PictureAdjust::default()).is_none());
-        assert!(decode_for(&bad, 64.0, &PictureAdjust::default()).is_none());
+        assert!(decode_page_for(&bad, 64.0, &PictureAdjust::default(), 0).is_none());
+        assert!(decode_page_for(&bad, 64.0, &PictureAdjust::default(), 0).is_none());
         let good = Arc::new(grey_png(20, 10));
-        let a = decode_for(&good, 64.0, &PictureAdjust::default()).expect("decodes");
-        let b = decode_for(&good, 64.0, &PictureAdjust::default()).expect("cached");
+        let a = decode_page_for(&good, 64.0, &PictureAdjust::default(), 0).expect("decodes");
+        let b = decode_page_for(&good, 64.0, &PictureAdjust::default(), 0).expect("cached");
         assert!(Arc::ptr_eq(&a, &b));
         assert_eq!((a.width(), a.height()), (20, 10));
     }

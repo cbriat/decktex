@@ -211,7 +211,8 @@ pub fn picture(ctx: &mut RenderContext, pres: &Presentation, pf: &PictureFill, b
     // of it, magnified (#762).
     let want = (dest.width().abs().max(dest.height().abs()) * px_scale).max(1.0);
     let frame = gif_time.and_then(|t| images::gif_pixmap(&item.data, &pf.adjust, t));
-    let Some(pm) = frame.or_else(|| images::decode_for(&item.data, want, &pf.adjust)) else {
+    let page = pf.page.map_or(0, |p| p as usize);
+    let Some(pm) = frame.or_else(|| images::decode_page_for(&item.data, want, &pf.adjust, page)) else {
         missing(ctx, bounds);
         return false;
     };
@@ -230,7 +231,7 @@ pub fn picture(ctx: &mut RenderContext, pres: &Presentation, pf: &PictureFill, b
         if !(*sx > 0.0 && *sy > 0.0 && sx.is_finite() && sy.is_finite()) {
             return true;
         }
-        let (nw, nh) = images::natural_size(&item.data).unwrap_or((iw, ih));
+        let (nw, nh) = images::page_natural_size(&item.data, page).unwrap_or((iw, ih));
         // PowerPoint draws the tile at a whole number of output pixels.
         // Per axis: a group can stretch its child space unevenly, and a pixel is then a different
         // number of shape units across and down.

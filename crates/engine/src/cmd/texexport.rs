@@ -814,8 +814,13 @@ fn picture_tex(file: &str, w: f64, h: f64, fill: &deckcraft_model::style::Pictur
     let cropped = [l, t, r, b].iter().any(|v| v.abs() > 1e-6) && kept_w > 1e-3 && kept_h > 1e-3;
     let turned = x.rot.rem_euclid(360.0).abs() > 1e-6 || x.flip_h || x.flip_v;
     let alpha = fill.alpha.filter(|a| a.is_finite() && *a < 0.999).map(|a| a.max(0.0));
+    // The page shown of a PDF with several (a PDF opened as slides), counted from 1 in LaTeX.
+    let page = match fill.page {
+        Some(p) if file.to_ascii_lowercase().ends_with(".pdf") => format!(",page={}", u64::from(p) + 1),
+        _ => String::new(),
+    };
     if !cropped && !turned && alpha.is_none() {
-        return format!("\\includegraphics[width={},height={}]{{{file}}}\n", bp(w), bp(h));
+        return format!("\\includegraphics[width={},height={}{page}]{{{file}}}\n", bp(w), bp(h));
     }
     // The whole image's size and place, so that its kept part fills the box.
     let (iw, ih) = if cropped { (w / kept_w, h / kept_h) } else { (w, h) };
@@ -850,7 +855,7 @@ fn picture_tex(file: &str, w: f64, h: f64, fill: &deckcraft_model::style::Pictur
     }
     let _ = writeln!(
         out,
-        "\\node[anchor=north west, inner sep=0pt, outer sep=0pt, transform shape] at ({},{}) {{\\includegraphics[width={},height={}]{{{file}}}}};",
+        "\\node[anchor=north west, inner sep=0pt, outer sep=0pt, transform shape] at ({},{}) {{\\includegraphics[width={},height={}{page}]{{{file}}}}};",
         round(ox),
         round(oy),
         bp(iw),

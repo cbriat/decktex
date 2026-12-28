@@ -217,6 +217,8 @@ fn picture_fill_from(p: cd_style::PictureFill) -> dm_style::PictureFill {
         adjust: picture_adjust_from(p.adjust),
         upright: p.upright,
         artistic: p.artistic.map(|a| dm_style::Artistic { effect: a.effect, original: media_id_from(a.original) }),
+        // (PowerPoint files have no PDF pictures, so no page of one.)
+        page: None,
     }
 }
 

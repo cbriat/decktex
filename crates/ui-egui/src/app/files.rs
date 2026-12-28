@@ -119,11 +119,13 @@ fn open_request(purpose: &str) -> PickRequest {
         "video" => request.filter("Video", &["mp4", "m4v", "mov", "webm", "mkv", "wmv"]),
         "theme" => request.filter("Themes and presentations", &["thmx", "pptx", "potx", "ppsx"]).filter("Office Theme", &["thmx"]),
         _ => request
-            .filter("Presentations", &["deckcraft", "pptx", "potx", "ppsx", "ppt", "pot", "pps", "tex"])
+            .filter("Presentations", &["deckcraft", "pptx", "potx", "ppsx", "ppt", "pot", "pps", "tex", "pdf"])
             .filter("DeckCraft", &["deckcraft"])
             .filter("PowerPoint", &["pptx", "potx", "ppsx"])
             .filter("PowerPoint 97-2003", &["ppt", "pot", "pps"])
             .filter("LaTeX talk (beamer)", &["tex"])
+            // (Not registered with the system: DeckTeX does not claim PDFs, it opens them on request.)
+            .filter("PDF, a slide per page", &["pdf"])
             .filter("Outline", &["txt", "md", "rtf"]),
     }
 }

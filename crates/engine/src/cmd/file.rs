@@ -23,7 +23,15 @@ pub fn specs() -> Vec<CommandSpec> {
         ),
         cmd!(query "file.templates", "Starter Templates", [], None, "{} → [{name, summary, theme, slides}]", always, templates),
         cmd!(query "file.list", "List Documents", [], None, "{} → {documents: [{index, title, path?, dirty, active}]} (path is null when the document has no file)", always, list_documents),
-        cmd!(noundo "file.open", "Open…", ["File"], Some("Cmd+O"), "{path}", always, open),
+        cmd!(
+            noundo "file.open",
+            "Open…",
+            ["File"],
+            Some("Cmd+O"),
+            "{path} — a presentation (.deckcraft, .pptx, .ppt…), a beamer talk (.tex), an outline (.txt, .md, .rtf) or a PDF (a slide per page, each page a picture)",
+            always,
+            open
+        ),
         cmd!(
             noundo "file.adopt",
             "Open",
@@ -159,7 +167,8 @@ pub fn open_checked(name: &str, bytes: &[u8]) -> Result<(Presentation, Damage)> 
         let (p, media) = deckcraft_format::load_checked(bytes).map_err(|e| EngineError::Other(e.to_string()))?;
         return Ok((p, Damage { media, ..Default::default() }));
     }
-    if name.to_ascii_lowercase().ends_with(".tex") {
+    // (A beamer talk and a PDF: notes on what was made of them.)
+    if name.to_ascii_lowercase().ends_with(".tex") || crate::pdfdeck::is_pdf(name, bytes) {
         let (p, _, notes) = open_other(name, bytes)?;
         return Ok((p, Damage { notes, ..Default::default() }));
     }
@@ -190,6 +199,11 @@ fn open_other(name: &str, bytes: &[u8]) -> Result<(Presentation, Vec<String>, Ve
     if lower.ends_with(".tex") {
         // A beamer talk sent as bytes alone: its pictures and bibliography are not at hand.
         let (p, notes) = crate::beamer::import(&String::from_utf8_lossy(bytes), &|_| None)?;
+        return Ok((p, vec![], notes));
+    }
+    // A PDF from any tool: a slide per page, each page a picture.
+    if crate::pdfdeck::is_pdf(name, bytes) {
+        let (p, notes) = crate::pdfdeck::import(name, bytes)?;
         return Ok((p, vec![], notes));
     }
     let rtf = deckcraft_format::rtf::sniff_rtf(bytes);
@@ -645,28 +659,80 @@ pub fn settle_latex(doc: &Presentation) {
 /// The presentation as a beamer document (`stem.tex`) and its pictures (`stem-1.png`…).
 /// The PNG an SVG picture is written with in a PowerPoint file, for readers without SVG.
 /// The presentation with each PDF picture as a PNG drawing of its page (2048 px on its longer
-/// side): PowerPoint files have no PDF pictures. Borrowed as it is when it has none.
+/// side): PowerPoint files have no PDF pictures. A picture on a slide that shows another page than
+/// the first (a PDF opened as slides) gets a PNG of that page. Borrowed as it is when it has none.
 fn pdf_pictures_as_png(doc: &Presentation) -> std::borrow::Cow<'_, Presentation> {
-    if !doc.media.iter().any(|m| m.content_type == "application/pdf" && m.link.is_none()) {
+    let is_pdf = |m: &deckcraft_model::MediaItem| m.content_type == "application/pdf" && m.link.is_none();
+    if !doc.media.iter().any(is_pdf) {
         return std::borrow::Cow::Borrowed(doc);
     }
+    let pdfs: Vec<deckcraft_model::MediaId> = doc.media.iter().filter(|m| is_pdf(m)).map(|m| m.id).collect();
     let mut out = doc.clone();
-    for m in out.media.iter_mut().filter(|m| m.content_type == "application/pdf" && m.link.is_none()) {
-        let Some(img) = deckcraft_render::pdfpic::rasterize(&m.data, 2048) else { continue };
-        let (width, height) = img.dimensions();
-        let mut pixels = img.into_raw();
-        for px in pixels.chunks_exact_mut(4) {
-            let a = u32::from(px[3]);
-            for c in &mut px[..3] {
-                *c = ((u32::from(*c) * a + 127) / 255) as u8;
+    // The later pages slide pictures show, each drawn once.
+    let mut wanted: Vec<(deckcraft_model::MediaId, u32)> = Vec::new();
+    for slide in &doc.slides {
+        deckcraft_model::walk(&slide.shapes, &mut |sh, _| {
+            if let ShapeKind::Picture { fill } = &sh.kind
+                && let Some(page) = fill.page.filter(|p| *p > 0 && pdfs.contains(&fill.media))
+                && !wanted.contains(&(fill.media, page))
+            {
+                wanted.push((fill.media, page));
+            }
+        });
+    }
+    let mut pages: Vec<((deckcraft_model::MediaId, u32), deckcraft_model::MediaId)> = Vec::new();
+    for (media, page) in wanted {
+        let Some(item) = doc.media(media) else { continue };
+        let Some(png) = pdf_page_png(&item.data, page as usize) else { continue };
+        let stem = item.name.rsplit_once('.').map_or(item.name.as_str(), |(s, _)| s);
+        if let Some(id) = out.add_media(&format!("{stem}-page-{}.png", page + 1), "image/png", png) {
+            pages.push(((media, page), id));
+        }
+    }
+    fn repoint(shapes: &mut [deckcraft_model::Shape], pages: &[((deckcraft_model::MediaId, u32), deckcraft_model::MediaId)]) {
+        for sh in shapes {
+            match &mut sh.kind {
+                ShapeKind::Picture { fill } => {
+                    if let Some(page) = fill.page
+                        && let Some((_, png)) = pages.iter().find(|(k, _)| *k == (fill.media, page))
+                    {
+                        fill.media = *png;
+                        fill.page = None;
+                    }
+                }
+                ShapeKind::Group { children, .. } => repoint(children, pages),
+                _ => {}
             }
         }
-        m.data = Arc::new(deckcraft_render::Image { width, height, pixels }.to_png());
+    }
+    if !pages.is_empty() {
+        for slide in &mut out.slides {
+            repoint(&mut Arc::make_mut(slide).shapes, &pages);
+        }
+    }
+    // Every other use of a PDF picture: its first page.
+    for m in out.media.iter_mut().filter(|m| is_pdf(m)) {
+        let Some(png) = pdf_page_png(&m.data, 0) else { continue };
+        m.data = Arc::new(png);
         m.content_type = "image/png".into();
         let stem = m.name.rsplit_once('.').map_or(m.name.as_str(), |(s, _)| s).to_owned();
         m.name = format!("{stem}.png");
     }
     std::borrow::Cow::Owned(out)
+}
+
+/// Page `page` of a PDF as a PNG 2048 px on its longer side.
+fn pdf_page_png(bytes: &[u8], page: usize) -> Option<Vec<u8>> {
+    let img = deckcraft_render::pdfpic::rasterize_page(bytes, 2048, page)?;
+    let (width, height) = img.dimensions();
+    let mut pixels = img.into_raw();
+    for px in pixels.chunks_exact_mut(4) {
+        let a = u32::from(px[3]);
+        for c in &mut px[..3] {
+            *c = ((u32::from(*c) * a + 127) / 255) as u8;
+        }
+    }
+    Some(deckcraft_render::Image { width, height, pixels }.to_png())
 }
 
 pub(crate) fn svg_png(svg: &[u8]) -> Option<Vec<u8>> {
