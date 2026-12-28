@@ -183,6 +183,9 @@ fn shading(ctx: &Ctx, fill: &Fill, ph: Option<Rgba>, name: &str) -> Option<(Stri
     if g.stops.len() < 2 {
         return None;
     }
+    if g.stops.len() > 2 {
+        return stops_shading(ctx, g, ph, name);
+    }
     let (a, b) = (ctx.color(&first.color, ph), ctx.color(&last.color, ph));
     let clear = |c: Rgba| n(100.0 - f64::from(c.a) * 100.0 / 255.0);
     let faded = a.a < 255 || b.a < 255;
@@ -208,6 +211,63 @@ fn shading(ctx: &Ctx, fill: &Fill, ph: Option<Rgba>, name: &str) -> Option<(Stri
         }
     };
     Some((options, fading))
+}
+
+/// A gradient of more than two stops as a shading of its own, declared with PGF, with a fading
+/// of the same stops where one sees through: the options that use them, and the declarations
+/// (written first). TikZ lays a shading's middle half (25bp to 75bp of its 100bp) over the
+/// path, so the stops go there, the end colours carried out to the edges; fadings alike.
+fn stops_shading(ctx: &Ctx, g: &deckcraft_model::style::Gradient, ph: Option<Rgba>, name: &str) -> Option<(String, String)> {
+    let mut stops: Vec<(f64, Rgba)> =
+        g.stops.iter().map(|s| (if s.pos.is_finite() { s.pos.clamp(0.0, 1.0) } else { 0.0 }, ctx.color(&s.color, ph))).collect();
+    stops.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let (&(_, first), &(_, last)) = (stops.first()?, stops.last()?);
+    let rgb = |c: Rgba| format!("({},{},{})", n(f64::from(c.r) / 255.0), n(f64::from(c.g) / 255.0), n(f64::from(c.b) / 255.0));
+    let grey = |c: Rgba| {
+        let o = n(f64::from(c.a) / 255.0);
+        format!("({o},{o},{o})")
+    };
+    let faded = stops.iter().any(|(_, c)| c.a < 255);
+    let (shade, alpha) = (format!("{name}shade"), format!("{name}alpha"));
+    let mut decl = String::new();
+    let options = match &g.shape {
+        // Vertical: PGF's positions run bottom to top, the first stop at the top (as TikZ's top
+        // colour), turned as the two-stop gradients are.
+        deckcraft_model::style::GradientShape::Linear { angle, .. } => {
+            let spec = |paint: &dyn Fn(Rgba) -> String| {
+                let mut parts = vec![format!("rgb(0bp)={}", paint(last))];
+                parts.extend(stops.iter().rev().map(|&(p, c)| format!("rgb({}bp)={}", n(75.0 - 50.0 * p), paint(c))));
+                parts.push(format!("rgb(100bp)={}", paint(first)));
+                parts.join("; ")
+            };
+            let turn = n(90.0 - angle);
+            let _ = writeln!(decl, "\\pgfdeclareverticalshading{{{shade}}}{{100bp}}{{{}}}", spec(&rgb));
+            let mut o = format!("shading={shade}, shading angle={turn}");
+            if faded {
+                let _ = writeln!(decl, "\\pgfdeclareverticalshading{{{alpha}}}{{100bp}}{{{}}}", spec(&grey));
+                let _ = writeln!(decl, "\\pgfdeclarefading{{{name}}}{{\\pgfuseshading{{{alpha}}}}}");
+                o.push_str(&format!(", path fading={name}, fading angle={turn}"));
+            }
+            o
+        }
+        // Radial: from the centre (0bp) to the edge (25bp).
+        deckcraft_model::style::GradientShape::Path { .. } => {
+            let spec = |paint: &dyn Fn(Rgba) -> String| {
+                let mut parts: Vec<String> = stops.iter().map(|&(p, c)| format!("rgb({}bp)={}", n(25.0 * p), paint(c))).collect();
+                parts.push(format!("rgb(50bp)={}", paint(last)));
+                parts.join("; ")
+            };
+            let _ = writeln!(decl, "\\pgfdeclareradialshading{{{shade}}}{{\\pgfpoint{{0bp}}{{0bp}}}}{{{}}}", spec(&rgb));
+            let mut o = format!("shading={shade}");
+            if faded {
+                let _ = writeln!(decl, "\\pgfdeclareradialshading{{{alpha}}}{{\\pgfpoint{{0bp}}{{0bp}}}}{{{}}}", spec(&grey));
+                let _ = writeln!(decl, "\\pgfdeclarefading{{{name}}}{{\\pgfuseshading{{{alpha}}}}}");
+                o.push_str(&format!(", path fading={name}"));
+            }
+            o
+        }
+    };
+    Some((options, decl))
 }
 
 /// Rectangle (x0, y0)–(x1, y1) painted with `fill`: the fading it needs (defined first, as

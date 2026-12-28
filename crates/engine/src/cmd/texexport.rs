@@ -68,6 +68,8 @@ struct Writer<'a> {
     stem: &'a str,
     files: Vec<(String, Vec<u8>)>,
     by_media: Vec<(deckcraft_model::MediaId, String)>,
+    /// Pictures written with their colour adjustments: (picture, adjustments, file name).
+    adjusted: Vec<(deckcraft_model::MediaId, String, String)>,
     notes: Vec<String>,
     /// The slide being written (0-based) and its overlay steps.
     slide: usize,
@@ -118,6 +120,27 @@ impl Writer<'_> {
         let name = format!("{}-{}.{ext}", self.stem, self.files.len() + 1);
         self.files.push((name.clone(), bytes));
         self.by_media.push((media, name.clone()));
+        Some(name)
+    }
+
+    /// The file name of `fill`'s picture as the slide draws it: with its colour adjustments
+    /// (recolouring, brightness, contrast…) applied, written once for each look; the picture as
+    /// it is when it has none.
+    fn adjusted_picture(&mut self, ctx: &Ctx, fill: &deckcraft_model::style::PictureFill) -> Option<String> {
+        let mut adjust = fill.adjust.clone();
+        if let Some((dark, light)) = &adjust.duotone {
+            let rgb = |c: &deckcraft_model::style::ColorRef| deckcraft_model::style::ColorRef::rgb(ctx.color(c, None));
+            adjust.duotone = Some((rgb(dark), rgb(light)));
+        }
+        let key = format!("{adjust:?}");
+        if let Some((_, _, name)) = self.adjusted.iter().find(|(m, k, _)| *m == fill.media && *k == key) {
+            return Some(name.clone());
+        }
+        let png = self.doc.media(fill.media).and_then(|item| deckcraft_render::adjusted_picture_png(&item.data, &adjust));
+        let Some(png) = png else { return self.picture(fill.media) };
+        let name = format!("{}-{}.png", self.stem, self.files.len() + 1);
+        self.files.push((name.clone(), png));
+        self.adjusted.push((fill.media, key, name.clone()));
         Some(name)
     }
 
@@ -368,7 +391,13 @@ fn fonts_preamble(body: &str, others: &[String]) -> String {
     // draws the family with where TeX may not look (an Office app's own fonts); `last` runs when
     // none is there. `set` takes fontspec's font argument: `{Name}` or `{File.ttf}[Path=…]`.
     let chain = |family: &str, set: &dyn Fn(&str) -> String, last: &str| {
-        let mut steps = vec![(format!("\\IfFontExistsTF{{{family}}}"), format!("{{{family}}}"))];
+        let mut steps = Vec::new();
+        // A name of the regular face alone ("CMU Serif Roman"): its family first, so that bold and
+        // italic come with it.
+        if let Some(stem) = [" Roman", " Regular"].iter().find_map(|w| family.strip_suffix(w)).filter(|s| !s.trim().is_empty()) {
+            steps.push((format!("\\IfFontExistsTF{{{stem}}}"), format!("{{{stem}}}")));
+        }
+        steps.push((format!("\\IfFontExistsTF{{{family}}}"), format!("{{{family}}}")));
         steps.extend(family_files(family));
         steps.extend(
             deckcraft_fonts::substitutes(family)
@@ -483,6 +512,7 @@ pub fn beamer(doc: &Presentation, stem: &str) -> TexExport {
         stem,
         files: Vec::new(),
         by_media: Vec::new(),
+        adjusted: Vec::new(),
         notes: Vec::new(),
         slide: 0,
         plan: OverlayPlan::default(),
@@ -722,6 +752,10 @@ fn backdrop_tex(out: &mut Writer, ctx: &Ctx, slide: &Slide) -> String {
 
 /// A shape at (x, y, w, h) on the slide.
 fn shape_tex(tex: &mut String, out: &mut Writer, ctx: &Ctx, shape: &Shape, (x, y, w, h): (f64, f64, f64, f64)) {
+    // A shape hidden in the selection pane is not drawn on the slide.
+    if shape.hidden {
+        return;
+    }
     let paused = shape.overlay.as_ref().is_some_and(|o| o.pause);
     let name = if shape.name.is_empty() { "shape".to_owned() } else { shape.name.replace('\n', " ") };
     let body = match &shape.kind {
@@ -734,7 +768,7 @@ fn shape_tex(tex: &mut String, out: &mut Writer, ctx: &Ctx, shape: &Shape, (x, y
             }
             return;
         }
-        ShapeKind::Picture { fill } => match out.picture(fill.media) {
+        ShapeKind::Picture { fill } => match out.adjusted_picture(ctx, fill) {
             Some(file) => picture_tex(&file, w, h, fill, shape.xfrm.unwrap_or_default()),
             None => {
                 out.note(format!("a picture in a format LaTeX cannot include (“{name}”)"));
@@ -805,8 +839,6 @@ fn shape_tex(tex: &mut String, out: &mut Writer, ctx: &Ctx, shape: &Shape, (x, y
     if paused {
         tex.push_str("% \\pause\n");
     }
-    // (`textblock*` takes lengths: its width and where its top-left corner goes on the page.)
-    let _ = writeln!(tex, "\\begin{{textblock*}}{{{}}}({},{})", bp(bw), bp(bx), bp(by));
     let (mut open, mut close) = wrap(out.steps(shape.id, None).as_deref(), false, out.alert(shape.id, None).as_deref());
     // Text the shape centres or sets at its bottom: a box as tall as its text area.
     let anchor = match b.anchor {
@@ -814,6 +846,38 @@ fn shape_tex(tex: &mut String, out: &mut Writer, ctx: &Ctx, shape: &Shape, (x, y
         Some(deckcraft_model::text::Anchor::Bottom) => Some("b"),
         _ => None,
     };
+    // Text in a turned shape turns with it: its text area, as tall as on the slide, in a node
+    // turned about the shape's centre (DrawingML turns clockwise, TikZ anticlockwise).
+    let rot = shape.xfrm.map_or(0.0, |x| x.rot).rem_euclid(360.0);
+    if matches!(shape.kind, ShapeKind::Shape | ShapeKind::Connector { .. })
+        && rot > 0.01
+        && rot < 359.99
+        && shape.text.as_ref().is_some_and(|t| !t.is_empty())
+    {
+        let bb = b.inset_b.unwrap_or(3.6);
+        let tall = (h - t - bb).max(1.0);
+        // The text area's centre, turned with the shape (y down).
+        let (dx, dy) = ((l - r) / 2.0, (t - bb) / 2.0);
+        let (sin, cos) = rot.to_radians().sin_cos();
+        let (cx, cy) = (x + w / 2.0 + dx * cos - dy * sin, y + h / 2.0 + dx * sin + dy * cos);
+        let _ = writeln!(tex, "\\begin{{textblock*}}{{0bp}}({},{})", bp(cx), bp(cy));
+        tex.push_str(&open);
+        let _ = writeln!(
+            tex,
+            "\\begin{{tikzpicture}}[overlay]\n\\node[rotate={}, inner sep=0pt, outer sep=0pt, anchor=center] at (0,0) {{\\begin{{minipage}}[t][{}][{}]{{{}}}",
+            round(-rot),
+            bp(tall),
+            anchor.unwrap_or("t"),
+            bp(bw)
+        );
+        tex.push_str(&body);
+        tex.push_str("\\vspace{0pt}\n\\end{minipage}};\n\\end{tikzpicture}\n");
+        tex.push_str(&close);
+        tex.push_str("\\end{textblock*}\n");
+        return;
+    }
+    // (`textblock*` takes lengths: its width and where its top-left corner goes on the page.)
+    let _ = writeln!(tex, "\\begin{{textblock*}}{{{}}}({},{})", bp(bw), bp(bx), bp(by));
     if let Some(pos) = anchor.filter(|_| matches!(shape.kind, ShapeKind::Shape | ShapeKind::Connector { .. }))
         && shape.text.as_ref().is_some_and(|t| !t.is_empty())
     {
@@ -1165,8 +1229,9 @@ fn text_tex(w: &Writer, ctx: &Ctx, shape: &Shape, body: &TextBody, lines: Option
     }
     let mut out = String::new();
     if lines.is_some() {
-        // Lines meet at their struts: TeX adds no gap of its own where they touch.
-        out.push_str("\\lineskip=0pt\\lineskiplimit=0pt\n");
+        // Lines meet at their struts: TeX adds no gap of its own where they touch. And lines break
+        // only between words, as on the slide: no hyphens.
+        out.push_str("\\lineskip=0pt\\lineskiplimit=0pt\\hyphenpenalty=10000\\exhyphenpenalty=10000\n");
     }
     // The lists open around the current paragraph: (environment, level).
     // (With the left margin of its items, and how far their markers hang in front of them.)
@@ -1230,8 +1295,9 @@ fn text_tex(w: &Writer, ctx: &Ctx, shape: &Shape, body: &TextBody, lines: Option
         if let Some(env) = list
             && open.last().is_none_or(|&(_, level, ..)| level < p.level)
         {
-            // (A list inside another starts after the space its first item has before it.)
-            if before > 0.05 && !open.is_empty() {
+            // (A list starts after the space its first item has before it: none at the top of the
+            // box, where `before` is 0 as on the slide.)
+            if before > 0.05 {
                 let _ = writeln!(out, "\\vspace{{{}}}", bp(before));
             }
             if lines.is_some() && !tight {
@@ -1267,10 +1333,12 @@ fn text_tex(w: &Writer, ctx: &Ctx, shape: &Shape, body: &TextBody, lines: Option
             let _ = writeln!(out, "{{{sized}{empty}\\par}}");
             continue;
         }
+        // Ragged as on the slide: left-aligned text is not justified (justified text is).
         let align = match props.align {
             Some(Align::Center) => "\\centering ",
             Some(Align::Right) => "\\raggedleft ",
-            _ => "",
+            Some(Align::Justify | Align::JustLow | Align::Distributed | Align::ThaiDistributed) => "",
+            Some(Align::Left) | None => "\\raggedright ",
         };
         if list.is_some() {
             // An item's steps go on `\item<…>` (an \only around its text when it takes no room).
@@ -1293,10 +1361,10 @@ fn text_tex(w: &Writer, ctx: &Ctx, shape: &Shape, body: &TextBody, lines: Option
             let item = item_spec.map_or_else(|| format!("\\item{label} "), |s| format!("\\item{}{label} ", spec(&s)));
             let (o, c) = wrap(if only { steps.as_deref() } else { None }, only, alert.as_deref());
             // (The item ends inside its size, so its lines keep their pitch.)
-            let _ = writeln!(out, "{item}{o}{{{sized}{strut}{text}{strut}\\par}}{}", c.trim_end());
+            let _ = writeln!(out, "{item}{o}{{{sized}{align}{strut}{text}{strut}\\par}}{}", c.trim_end());
         } else {
             let (o, c) = wrap(steps.as_deref(), only, alert.as_deref());
-            let _ = writeln!(out, "{o}{{{align}{sized}{strut}{text}{strut}\\par}}{}", c.trim_end());
+            let _ = writeln!(out, "{o}{{{sized}{align}{strut}{text}{strut}\\par}}{}", c.trim_end());
             if after > 0.05 {
                 let _ = writeln!(out, "\\vspace{{{}}}", bp(after));
             }
@@ -1654,6 +1722,82 @@ mod tests {
         assert_eq!(tex.matches("\\onslide<3->{").count(), 2, "with the previous effect: the same step");
         // The exit leaves on the last click, a step that only it names.
         assert!(tex.contains("\\onslide<1-3>{") && tex.contains("\\only<4>{}"));
+    }
+
+    #[test]
+    fn hidden_shapes_stay_out_and_turned_text_turns_with_its_shape() {
+        let mut s = Session::with_new();
+        s.execute("insert.textBox", &json!({"rect": [100, 100, 200, 40], "text": "Upright"})).unwrap();
+        s.execute("insert.textBox", &json!({"rect": [400, 100, 200, 40], "text": "Sideways"})).unwrap();
+        s.execute("shape.sizePosition", &json!({"rot": 270})).unwrap();
+        s.execute("insert.textBox", &json!({"rect": [100, 300, 200, 40], "text": "Secret"})).unwrap();
+        s.execute("shape.visible", &json!({"visible": false})).unwrap();
+        let tex = beamer(&s.doc().unwrap().doc, "deck").tex;
+        assert!(tex.contains("Upright") && !tex.contains("Secret"), "a hidden shape is not drawn");
+        // Turned anticlockwise in TikZ by DrawingML's clockwise angle, about the box's centre.
+        let at = tex.find("Sideways").unwrap();
+        let before = &tex[..at];
+        let node = before.rfind("\\node[rotate=").expect("the text in a turned node");
+        assert!(before[node..].starts_with("\\node[rotate=-270,"), "{}", &before[node..]);
+        let open = "\\begin{textblock*}{0bp}(";
+        let block = before.rfind(open).expect("placed by its centre");
+        assert!(block < node);
+        // (The box keeps its 200pt width and fits its height to the text, from y = 100.)
+        let (cx, cy) = before[block + open.len()..].split_once(')').unwrap().0.split_once(',').unwrap();
+        let (cx, cy): (f64, f64) = (cx.trim_end_matches("bp").parse().unwrap(), cy.trim_end_matches("bp").parse().unwrap());
+        assert!((cx - 500.0).abs() < 0.01 && cy > 100.0 && cy < 140.0, "centre ({cx}, {cy})");
+    }
+
+    #[test]
+    fn text_breaks_between_words_ragged_as_on_the_slide_and_a_later_list_keeps_its_space() {
+        let mut s = Session::with_new();
+        s.execute("insert.textBox", &json!({"rect": [40, 60, 600, 300]})).unwrap();
+        s.execute("text.insert", &json!({"text": "Intro\nOne"})).unwrap();
+        s.execute("text.select", &json!({"anchor": [1, 0], "caret": [1, 3]})).unwrap();
+        s.execute("format.bullets", &json!({"char": "•"})).unwrap();
+        s.execute("format.paragraph", &json!({"spaceBefore": 12})).unwrap();
+        let tex = beamer(&s.doc().unwrap().doc, "deck").tex;
+        assert!(tex.contains("\\hyphenpenalty=10000"), "no hyphens");
+        let intro = tex.lines().find(|l| l.contains("Intro")).unwrap();
+        assert!(intro.contains("\\raggedright"), "left-aligned text is not justified: {intro}");
+        // The list after the first paragraph starts after its first item's space before.
+        let (i, list) = (tex.find("Intro").unwrap(), tex.find("\\begin{itemize}").unwrap());
+        assert!(tex[i..list].contains("\\vspace{12bp}"), "{}", &tex[i..list]);
+    }
+
+    #[test]
+    fn a_regular_face_name_tries_its_family_first() {
+        let pre = super::fonts_preamble("CMU Serif Roman", &[]);
+        let (family, face) = (pre.find("\\IfFontExistsTF{CMU Serif}").expect("the family"), pre.find("\\IfFontExistsTF{CMU Serif Roman}").unwrap());
+        assert!(family < face, "{pre}");
+    }
+
+    #[test]
+    fn a_recoloured_picture_goes_as_the_slide_draws_it() {
+        // A red picture made grey.
+        let png = deckcraft_render::Image { width: 2, height: 2, pixels: [220, 30, 30, 255].repeat(4) }.to_png();
+        let mut s = Session::with_new();
+        s.execute("insert.picture", &json!({"data": crate::cmd::base64_encode(&png), "name": "p.png", "rect": [100, 100, 200, 100]})).unwrap();
+        s.execute("picture.recolor", &json!({"preset": "grayscale"})).unwrap();
+        let out = beamer(&s.doc().unwrap().doc, "deck");
+        let name = out.tex.split("\\includegraphics[").nth(1).and_then(|t| t.split_once("]{")).map(|(_, t)| t.split('}').next().unwrap()).unwrap();
+        let (_, bytes) = out.files.iter().find(|(n, _)| n == name).expect("the picture written");
+        let img = deckcraft_render::decode_image(bytes).unwrap();
+        let p = img.get_pixel(0, 0);
+        assert!(p[0] == p[1] && p[1] == p[2], "grey as on the slide: {p:?}");
+    }
+
+    #[test]
+    fn a_gradient_of_many_stops_keeps_them_all_and_their_transparency() {
+        let mut s = Session::with_new();
+        s.execute("shape.insert", &json!({"preset": "rect", "rect": [100, 100, 300, 200]})).unwrap();
+        let stops = json!([[0.0, "#000000"], [0.3, "#FF0000"], [0.6, "#00FF00"], [1.0, "#0000FF"]]);
+        s.execute("shape.fill", &json!({"gradient": {"stops": stops, "kind": "linear", "angle": 90}})).unwrap();
+        let tex = beamer(&s.doc().unwrap().doc, "deck").tex;
+        let decl = tex.lines().find(|l| l.starts_with("\\pgfdeclareverticalshading")).expect("a shading of its own");
+        // Every stop, and the end colours carried to the shading's edges.
+        assert_eq!(decl.matches("rgb(").count(), 4 + 2, "{decl}");
+        assert!(tex.contains("shading=dcfade") && !tex.contains("\\pgfdeclarefading"), "opaque stops need no fading");
     }
 
     #[test]

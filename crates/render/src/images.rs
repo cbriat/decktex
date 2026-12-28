@@ -543,17 +543,35 @@ pub(crate) fn gif_pixmap(bytes: &Arc<Vec<u8>>, adj: &PictureAdjust, t: f64) -> O
     a.frames.get(a.at(t).0).cloned()
 }
 
+/// Does `a` change a picture's pixels (what [`apply_adjust`] does)?
+fn changes_pixels(a: &PictureAdjust) -> bool {
+    a.brightness != 0.0
+        || a.contrast != 0.0
+        || a.saturation.unwrap_or(1.0) != 1.0
+        || a.grayscale
+        || a.clear_color.is_some()
+        || a.duotone.is_some()
+        || a.bilevel.is_some()
+        || a.alpha_inv
+}
+
+/// The picture in `bytes` with its colour adjustments applied, as PNG: recoloured (duotone,
+/// grayscale, black and white), brightened, contrasted, saturated, a colour made clear, as the
+/// slide draws it. Duotone colours must be plain RGB already (`paint::resolved`). `None` when
+/// `a` changes nothing or the picture cannot be decoded.
+pub fn adjusted_png(bytes: &[u8], a: &PictureAdjust) -> Option<Vec<u8>> {
+    if !changes_pixels(a) {
+        return None;
+    }
+    let mut img = decode(bytes)?;
+    apply_adjust(&mut img, a);
+    let (width, height) = img.dimensions();
+    Some(crate::Image { width, height, pixels: img.into_raw() }.to_png())
+}
+
 fn apply_adjust(img: &mut image::RgbaImage, a: &PictureAdjust) {
     let sat = a.saturation.unwrap_or(1.0);
-    if a.brightness == 0.0
-        && a.contrast == 0.0
-        && sat == 1.0
-        && !a.grayscale
-        && a.clear_color.is_none()
-        && a.duotone.is_none()
-        && a.bilevel.is_none()
-        && !a.alpha_inv
-    {
+    if !changes_pixels(a) {
         return;
     }
     let duo = duotone_rgb(a);
