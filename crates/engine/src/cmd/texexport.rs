@@ -1242,7 +1242,11 @@ fn text_tex(w: &Writer, ctx: &Ctx, shape: &Shape, body: &TextBody, lines: Option
     let ends = resolve::body(ctx, shape).space_first_last == Some(true);
     let mut tight = false;
     for (i, p) in body.paragraphs.iter().enumerate() {
-        let props = resolve::para(ctx, shape, p);
+        let mut props = resolve::para(ctx, shape, p);
+        // A displayed Office equation stands where its own justification puts it, as on the slide.
+        if let Some(align) = deckcraft_text::display_math_align(p) {
+            props.align = Some(align);
+        }
         let metrics = lines.and_then(|l| l.get(i).copied().flatten());
         // An empty paragraph is no item: it ends the lists around it.
         let blank = p.runs.iter().all(|r| r.content().trim().is_empty());
@@ -1281,6 +1285,9 @@ fn text_tex(w: &Writer, ctx: &Ctx, shape: &Shape, body: &TextBody, lines: Option
         let pitch = metrics.map_or(size * 1.2, |m| m.pitch);
         let sized = format!("\\fontsize{{{}}}{{{}}}\\selectfont ", round(size), round(pitch));
         let strut = metrics.map_or_else(String::new, |m| format!("\\rule[-{}]{{0pt}}{{{}}}", bp(m.down), bp(m.up + m.down)));
+        // Paragraphs meet at their struts, as on the slide: no gap of TeX's own before a line
+        // taller than the one above it (its line pitch less the two struts).
+        let meet = if metrics.is_some() { "\\nointerlineskip\n" } else { "" };
         // PowerPoint's spacing around paragraphs: points, or a share of a line.
         let line = size * 1.2;
         let space = |sp: &Option<deckcraft_model::text::Spacing>| match sp {
@@ -1330,7 +1337,7 @@ fn text_tex(w: &Writer, ctx: &Ctx, shape: &Shape, body: &TextBody, lines: Option
         // An empty paragraph is an empty line, as tall as its text would be.
         if blank {
             let empty = if strut.is_empty() { "\\mbox{}" } else { strut.as_str() };
-            let _ = writeln!(out, "{{{sized}{empty}\\par}}");
+            let _ = writeln!(out, "{meet}{{{sized}{empty}\\par}}");
             continue;
         }
         // Ragged as on the slide: left-aligned text is not justified (justified text is).
@@ -1344,27 +1351,14 @@ fn text_tex(w: &Writer, ctx: &Ctx, shape: &Shape, body: &TextBody, lines: Option
             // An item's steps go on `\item<…>` (an \only around its text when it takes no room).
             let item_spec = if only { None } else { steps.clone() };
             // The paragraph's own bullet character; numbered lists keep LaTeX's numbers.
-            let label = match &props.bullet {
-                Some(Bullet::Char { char }) => {
-                    let colour = props.bullet_color.as_ref().map(|c| ctx.color(c, None));
-                    let side = props.bullet_size_points.unwrap_or(size * props.bullet_size.unwrap_or(1.0));
-                    // (In braces: TikZ's own brackets would end `\\item[…]`.)
-                    let marker = marker_tex(char, size, side, colour, metrics.and_then(|m| m.marker));
-                    match open.last().and_then(|o| o.3) {
-                        // (Set from its start, in a box as wide as the hang.)
-                        Some(h) => format!("[{{\\makebox[{}][l]{{{marker}}}}}]", bp(h)),
-                        None => format!("[{{{marker}}}]"),
-                    }
-                }
-                _ => String::new(),
-            };
+            let label = item_label(ctx, &props, size, metrics.and_then(|m| m.marker), open.last().and_then(|o| o.3));
             let item = item_spec.map_or_else(|| format!("\\item{label} "), |s| format!("\\item{}{label} ", spec(&s)));
             let (o, c) = wrap(if only { steps.as_deref() } else { None }, only, alert.as_deref());
             // (The item ends inside its size, so its lines keep their pitch.)
-            let _ = writeln!(out, "{item}{o}{{{sized}{align}{strut}{text}{strut}\\par}}{}", c.trim_end());
+            let _ = writeln!(out, "{meet}{item}{o}{{{sized}{align}{strut}{text}{strut}\\par}}{}", c.trim_end());
         } else {
             let (o, c) = wrap(steps.as_deref(), only, alert.as_deref());
-            let _ = writeln!(out, "{o}{{{sized}{align}{strut}{text}{strut}\\par}}{}", c.trim_end());
+            let _ = writeln!(out, "{meet}{o}{{{sized}{align}{strut}{text}{strut}\\par}}{}", c.trim_end());
             if after > 0.05 {
                 let _ = writeln!(out, "\\vspace{{{}}}", bp(after));
             }
@@ -1374,6 +1368,21 @@ fn text_tex(w: &Writer, ctx: &Ctx, shape: &Shape, body: &TextBody, lines: Option
         let _ = writeln!(out, "\\end{{{env}}}");
     }
     out
+}
+
+/// An item's label: the paragraph's own marker character drawn as the slide draws it (`ink`),
+/// set from its start in a box as wide as the hang when the list has one; empty for numbered
+/// lists, which keep LaTeX's numbers.
+fn item_label(ctx: &Ctx, props: &deckcraft_model::text::ParaProps, size: f64, ink: Option<deckcraft_geom::Rect>, hang: Option<f64>) -> String {
+    let Some(Bullet::Char { char }) = &props.bullet else { return String::new() };
+    let colour = props.bullet_color.as_ref().map(|c| ctx.color(c, None));
+    let side = props.bullet_size_points.unwrap_or(size * props.bullet_size.unwrap_or(1.0));
+    // (In braces: TikZ's own brackets would end `\\item[…]`.)
+    let marker = marker_tex(char, size, side, colour, ink);
+    match hang {
+        Some(h) => format!("[{{\\makebox[{}][l]{{{marker}}}}}]", bp(h)),
+        None => format!("[{{{marker}}}]"),
+    }
 }
 
 /// `p`'s index in `body`.
@@ -1553,6 +1562,9 @@ mod tests {
         let body = &tex[from..from + tex[from..].find("\\end{textblock*}").unwrap()];
         let (s_at, l_at) = (body.find("Small").unwrap(), body.find("Large").unwrap());
         assert!(!body[..s_at].contains("\\vspace") && body[s_at..l_at].contains("\\vspace"), "{body}");
+        // The taller paragraph meets the one above at its strut: no gap of TeX's own between.
+        let before_large = body[..l_at].lines().filter(|l| !l.starts_with("\\vspace")).nth_back(1).unwrap_or_default();
+        assert_eq!(before_large, "\\nointerlineskip", "{body}");
     }
 
     #[test]
@@ -1763,6 +1775,28 @@ mod tests {
         // The list after the first paragraph starts after its first item's space before.
         let (i, list) = (tex.find("Intro").unwrap(), tex.find("\\begin{itemize}").unwrap());
         assert!(tex[i..list].contains("\\vspace{12bp}"), "{}", &tex[i..list]);
+    }
+
+    #[test]
+    fn a_displayed_office_equation_is_centred_as_its_file_says() {
+        let mut s = Session::with_new();
+        s.execute("insert.textBox", &json!({"rect": [40, 60, 600, 100], "text": "x"})).unwrap();
+        let mut doc = deckcraft_model::Presentation::clone(&s.doc().unwrap().doc);
+        let omml =
+            "<m:oMathPara><m:oMathParaPr><m:jc m:val=\"centerGroup\"/></m:oMathParaPr><m:oMath><m:r><m:t>x</m:t></m:r></m:oMath></m:oMathPara>";
+        let para = std::sync::Arc::make_mut(&mut doc.slides[0])
+            .shapes
+            .last_mut()
+            .and_then(|sh| sh.text.as_mut())
+            .and_then(|t| t.paragraphs.first_mut())
+            .unwrap();
+        para.runs = vec![deckcraft_model::text::Run {
+            kind: deckcraft_model::text::RunKind::Math { omml: omml.into() },
+            ..deckcraft_model::text::Run::new("x")
+        }];
+        let tex = beamer(&doc, "deck").tex;
+        let line = tex.lines().find(|l| l.contains("\\displaystyle")).expect("the equation");
+        assert!(line.contains("\\centering"), "{line}");
     }
 
     #[test]

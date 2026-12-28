@@ -598,6 +598,33 @@ pub fn fit_width(ctx: &Ctx, shape: &Shape, body: &TextBody, rect: Rect, fields: 
 #[cfg(test)]
 mod tests;
 
+/// Where a paragraph that is one displayed Office equation (`m:oMathPara`) sets it: its own
+/// justification (`m:oMathParaPr/m:jc`), centred when it names none, as PowerPoint and Word set
+/// displayed equations whatever the paragraph's alignment. `None` for any other paragraph.
+pub fn display_math_align(p: &deckcraft_model::text::Paragraph) -> Option<deckcraft_model::text::Align> {
+    use deckcraft_model::text::{Align, RunKind};
+    let mut omml = None;
+    for r in &p.runs {
+        match &r.kind {
+            RunKind::Math { omml: m } if omml.is_none() && m.trim_start().starts_with("<m:oMathPara") => omml = Some(m),
+            RunKind::Text if r.text.trim().is_empty() => {}
+            _ => return None,
+        }
+    }
+    let omml = omml?;
+    let props = omml.split_once("<m:oMathParaPr>").and_then(|(_, rest)| rest.split_once("</m:oMathParaPr>")).map(|(props, _)| props);
+    let jc = props
+        .and_then(|t| t.split_once("<m:jc"))
+        .and_then(|(_, rest)| rest.split_once("m:val=\""))
+        .and_then(|(_, rest)| rest.split_once('"'))
+        .map(|(v, _)| v);
+    Some(match jc {
+        Some("left") => Align::Left,
+        Some("right") => Align::Right,
+        _ => Align::Center,
+    })
+}
+
 /// An imported Office equation (OMML, `a14:m` in PowerPoint files) as LaTeX: its source and
 /// whether it is a displayed equation (`m:oMathPara`). `None` when it cannot be read. Kept
 /// per source, so drawing a deck converts each equation once.

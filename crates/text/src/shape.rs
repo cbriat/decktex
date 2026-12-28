@@ -35,7 +35,11 @@ pub(crate) fn shape_para(
             rtl: false,
         };
     };
-    let props = resolve::para(ctx, shape, para);
+    let mut props = resolve::para(ctx, shape, para);
+    // A displayed Office equation stands where its own justification puts it.
+    if let Some(align) = crate::display_math_align(para) {
+        props.align = Some(align);
+    }
     let rtl = props.rtl.unwrap_or(false);
     let mut styles: Vec<Style> = vec![];
     let mut faces: Vec<Arc<FontFace>> = vec![];

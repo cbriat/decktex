@@ -2234,3 +2234,25 @@ fn serbian_runs_draw_the_fonts_serbian_forms() {
     assert_eq!(at(2), b(&face, "sr-Cyrl-RS"), "{family}: the Serbian б");
     assert_eq!(at(6), b(&face, "ru-RU"), "{family}: the Russian б");
 }
+
+#[test]
+fn a_displayed_office_equation_stands_where_its_own_justification_puts_it() {
+    use deckcraft_model::text::RunKind;
+    let math = |props: &str| Paragraph {
+        runs: vec![Run {
+            kind: RunKind::Math { omml: format!("<m:oMathPara>{props}<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath></m:oMathPara>") },
+            ..Run::new("x")
+        }],
+        ..Default::default()
+    };
+    let jc = |v: &str| math(&format!("<m:oMathParaPr><m:jc m:val=\"{v}\"/></m:oMathParaPr>"));
+    // Centred when it says so or names nothing, as PowerPoint sets it; else on its side.
+    assert_eq!(super::display_math_align(&math("")), Some(Align::Center));
+    assert_eq!(super::display_math_align(&jc("centerGroup")), Some(Align::Center));
+    assert_eq!(super::display_math_align(&jc("left")), Some(Align::Left));
+    assert_eq!(super::display_math_align(&jc("right")), Some(Align::Right));
+    // An equation in a line of text follows the paragraph.
+    let mut line = math("");
+    line.runs.push(Run::new(" and more"));
+    assert_eq!(super::display_math_align(&line), None);
+}
