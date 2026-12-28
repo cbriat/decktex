@@ -845,6 +845,27 @@ fn a_file_that_cant_be_opened_says_why() {
 }
 
 #[test]
+fn browse_opens_a_pdf_as_slides() {
+    // File ▸ Open checks the name before reading: a PDF must pass it, not only the engine's open.
+    let dir = temp_dir("open-pdf");
+    let path = dir.join("Talk.pdf");
+    let mut session = Session::with_new();
+    session.execute("slide.new", &json!({})).unwrap();
+    session.execute("file.export", &json!({"path": path.to_string_lossy()})).unwrap();
+    let bytes = std::fs::read(&path).unwrap();
+    let files = Arc::new(ScriptedFiles::answering([Picked::Paths(vec![path.clone()])]).with_file(path.clone(), bytes));
+    let mut h = harness(Session::new(), files);
+    h.state_mut().run("app.backstage", json!({"page": "open"})).unwrap();
+    h.run_steps(2);
+    page_choice(&h, "Browse").click();
+    wait_for_open(&mut h, "the PDF to open", |h| !h.state().session.documents().is_empty());
+    let doc = h.state().session.active().expect("the PDF opened");
+    assert_eq!(doc.doc.slides.len(), session.doc().unwrap().doc.slides.len(), "a slide per page");
+    assert!(doc.path.is_none(), "Save can't write over the PDF");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn print_previews_pages_and_prints_a_pdf() {
     let mut h = new_app();
     for _ in 0..3 {

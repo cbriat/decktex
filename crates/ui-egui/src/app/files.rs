@@ -151,10 +151,11 @@ fn is_presentation_name(lower: &str) -> bool {
         || lower.ends_with(".tex")
 }
 
-/// File → Open keeps the requested operation: a presentation opens, an outline becomes slides.
+/// File → Open keeps the requested operation: a presentation or a PDF opens (a PDF as a slide
+/// per page; a dropped PDF stays a picture), an outline becomes slides.
 fn open_command(name: &str) -> Option<&'static str> {
     let lower = name.to_ascii_lowercase();
-    if is_presentation_name(&lower) {
+    if is_presentation_name(&lower) || lower.ends_with(".pdf") {
         Some("file.openBytes")
     } else if lower.ends_with(".txt") || lower.ends_with(".md") || lower.ends_with(".rtf") {
         Some("slide.fromOutline")
