@@ -378,6 +378,8 @@ pub struct FontDb {
     /// together, so a lookup never settles for the one face another name loaded ("Segoe UI
     /// Semibold" loads a face of the family "Segoe UI").
     loaded_families: Mutex<(u64, std::collections::HashSet<String>)>,
+    /// Names looked up as a face's full name ([`FontDb::full_name_family`]), per catalog generation.
+    full_names: Mutex<(u64, HashMap<String, Option<String>>)>,
     /// System fallback state: enabled, and characters no system font covers.
     #[cfg(not(target_arch = "wasm32"))]
     sys: Mutex<SysFallback>,
@@ -963,6 +965,7 @@ impl FontDb {
             catalog,
             scope,
             loaded_families: Mutex::new((0, std::collections::HashSet::new())),
+            full_names: Mutex::new((0, HashMap::new())),
             #[cfg(not(target_arch = "wasm32"))]
             sys: Mutex::new(SysFallback { enabled: true, ..Default::default() }),
             #[cfg(not(target_arch = "wasm32"))]
@@ -1214,10 +1217,49 @@ impl FontDb {
         }
         self.find(family, style)
             .or_else(|| {
+                // A face named by its full name ("CMU Serif Roman") takes the run's bold and
+                // italic from its family, rather than staying that one face.
+                if matches!(norm(base_style(style)).as_str(), "" | "regular" | "normal" | "roman") {
+                    return None;
+                }
+                self.full_name_family(family).and_then(|f| self.try_family(&f, style))
+            })
+            .or_else(|| {
                 let (info, _) = self.catalog.resolve(family, base_style(style))?;
                 self.find(&info.family, if style.contains('{') { style } else { &info.style })
             })
             .or_else(|| self.try_weighted_family(family, style))
+            .or_else(|| self.full_name_family(family).and_then(|f| self.try_family(&f, style)))
+    }
+
+    /// The family of the face whose full name or PostScript name is `name`: documents written on a
+    /// Mac name a font by its regular face ("CMU Serif Roman" for CMU Serif), as PowerPoint and
+    /// Keynote accept. `None` when no face has that name, or it is a family's own name.
+    fn full_name_family(&self, name: &str) -> Option<String> {
+        let key = norm(name);
+        let generation = self.catalog.generation();
+        {
+            let names = self.full_names.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if names.0 == generation
+                && let Some(found) = names.1.get(&key)
+            {
+                return found.clone();
+            }
+        }
+        let named = |n: &Option<String>| n.as_deref().is_some_and(|n| norm(n) == key);
+        let found = self
+            .catalog
+            .faces()
+            .iter()
+            .find(|f| named(&f.full_name) || named(&f.postscript_name))
+            .map(|f| f.family.clone())
+            .filter(|family| norm(family) != key);
+        let mut names = self.full_names.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if names.0 != generation {
+            *names = (generation, HashMap::new());
+        }
+        names.1.insert(key, found.clone());
+        found
     }
 
     /// A family named with its weight, as PowerPoint names a weight ("Helvetica Neue Light",
@@ -1243,6 +1285,7 @@ impl FontDb {
         }
         self.catalog.family(family).is_some()
             || !self.legacy_faces(family).is_empty()
+            || self.full_name_family(family).is_some()
             // A family named with its weight whose base family is installed ("Helvetica Neue Light").
             || weighted_family(family).iter().any(|(base, weight)| self.styles(base).iter().any(|s| weight_part(s) == norm(weight)))
     }
@@ -1729,6 +1772,21 @@ mod font_dir_tests {
         assert!(!files.is_empty() && files.iter().all(|f| f.path == file && !f.italic), "{files:?}");
         assert!(db.add_font(include_bytes!("../tests/fixtures/legacy-semibold.ttf").to_vec()) > 0);
         assert!(db.face_files("DeckCraft Legacy Semibold").is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_font_named_by_one_of_its_faces_draws_in_its_family() {
+        let dir = std::env::temp_dir().join(format!("deckcraft-fonts-face-name-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("regular.ttf"), include_bytes!("../tests/fixtures/legacy-regular.ttf")).unwrap();
+        let db = FontDb::with_font_dirs(vec![dir.clone()]);
+        db.load_system_fonts();
+        // Named as a Mac document may name it: by its face (here its PostScript name).
+        assert!(db.has_family("DeckCraftLegacy-Regular"));
+        assert_eq!(db.face("DeckCraftLegacy-Regular", "Regular").family, db.face("DeckCraft Legacy", "Regular").family);
+        assert_ne!(db.face("DeckCraftLegacy-Regular", "Regular").family, db.face("No Such Family", "Regular").family);
         let _ = std::fs::remove_dir_all(dir);
     }
 

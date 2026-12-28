@@ -12,6 +12,8 @@ mod fallback;
 mod fontdb;
 pub mod script;
 mod shape;
+#[cfg(not(target_arch = "wasm32"))]
+mod tex;
 
 pub use fallback::{bundled_families, covers_cluster, is_emoji_cluster, ligature_carets};
 pub use fontdb::{
@@ -23,6 +25,8 @@ use harfrust::Tag;
 pub use kurbo::BezPath;
 pub use script::{FontSlot, ScriptTag};
 pub use shape::{ShapeParams, ShapedGlyph, shape_range};
+#[cfg(not(target_arch = "wasm32"))]
+pub use tex::{tex_font_dirs, tex_font_dirs_under};
 
 /// A font from the optional craft-fonts build input (https://github.com/storytold/craft-fonts;
 /// empty unless built with `CRAFT_FONTS_DIR`, see `build.rs`).

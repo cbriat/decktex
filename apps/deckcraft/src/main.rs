@@ -428,7 +428,11 @@ fn main() -> eframe::Result {
     });
     let font_wake = wake.clone();
     craft::font_catalog::app::start(craft::font_catalog::app::AppFonts {
-        dirs: craft::font_catalog::office_font_dirs(&craft::font_catalog::FontEnv::from_process()),
+        // Office's own fonts, and the TeX installation's, so decks set in either draw as themselves.
+        dirs: craft::font_catalog::office_font_dirs(&craft::font_catalog::FontEnv::from_process())
+            .into_iter()
+            .chain(deckcraft_fonts::tex_font_dirs())
+            .collect(),
         on_change: Some(Arc::new(move |_| font_wake.wake())),
         ..Default::default()
     });

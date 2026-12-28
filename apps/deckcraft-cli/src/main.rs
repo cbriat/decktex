@@ -74,7 +74,11 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     craft::font_catalog::app::configure(craft::font_catalog::app::AppFonts {
-        dirs: craft::font_catalog::office_font_dirs(&craft::font_catalog::FontEnv::from_process()),
+        // Office's own fonts, and the TeX installation's, so decks set in either draw as themselves.
+        dirs: craft::font_catalog::office_font_dirs(&craft::font_catalog::FontEnv::from_process())
+            .into_iter()
+            .chain(deckcraft_fonts::tex_font_dirs())
+            .collect(),
         ..Default::default()
     });
     match args.first().map(String::as_str) {

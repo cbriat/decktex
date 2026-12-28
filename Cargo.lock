@@ -2584,6 +2584,7 @@ dependencies = [
  "craft-nightly",
  "craft-update",
  "deckcraft-engine",
+ "deckcraft-fonts",
  "deckcraft-media",
  "deckcraft-ui-egui",
  "eframe",
@@ -2613,6 +2614,7 @@ version = "0.21.0"
 dependencies = [
  "craft",
  "deckcraft-engine",
+ "deckcraft-fonts",
  "deckcraft-mcp",
  "serde_json",
  "zip 3.0.0",
