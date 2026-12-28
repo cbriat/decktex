@@ -503,7 +503,9 @@ fn report_damage(s: &mut Session, damaged: &Damage) -> Result<()> {
 pub fn save_bytes(doc: &Presentation, format: &str) -> Result<Vec<u8>> {
     match format {
         f @ ("pptx" | "potx" | "ppsx") => {
-            deckcraft_pptx::export_as_with(&pdf_pictures_as_png(doc), f, &svg_png).map_err(|e| EngineError::Other(e.to_string()))
+            let doc = pdf_pictures_as_png(doc);
+            let doc = deckcraft_model::nav::baked(&doc).map_or(doc, std::borrow::Cow::Owned);
+            deckcraft_pptx::export_as_with(&doc, f, &svg_png).map_err(|e| EngineError::Other(e.to_string()))
         }
         "outline" => Ok(deckcraft_format::slides_to_outline(doc).into_bytes()),
         "txt" => Ok(outline_txt_bytes(&deckcraft_format::slides_to_outline(doc))),

@@ -138,7 +138,7 @@ impl Renderer {
     }
 
     pub(crate) fn fields(pres: &Presentation, index: usize, opts: &RenderOpts) -> SlideFields {
-        SlideFields::new(pres.slide_number(index), pres.header_footer.footer_text.clone(), opts)
+        SlideFields::for_slide(pres, index, opts)
     }
 
     /// Background plus the master and layout graphics the slide shows.
@@ -153,7 +153,7 @@ impl Renderer {
             let mctx = Ctx::for_master(f.pres, rctx.master);
             for s in &rctx.master.shapes {
                 if s.ph.is_none() {
-                    self.shape(ctx, f, &mctx, s, view, 0);
+                    self.shape(ctx, f, &mctx, &crate::placed::for_slide(f.pres, slide, s), view, 0);
                 }
             }
         }
@@ -161,7 +161,7 @@ impl Renderer {
             let lctx = Ctx::for_layout(f.pres, rctx.master, l);
             for s in &l.shapes {
                 if s.ph.is_none() {
-                    self.shape(ctx, f, &lctx, s, view, 0);
+                    self.shape(ctx, f, &lctx, &crate::placed::for_slide(f.pres, slide, s), view, 0);
                 }
             }
         }

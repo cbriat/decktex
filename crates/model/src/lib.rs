@@ -14,6 +14,7 @@ pub mod chart;
 pub mod defaults;
 pub mod edit;
 pub mod footnote;
+pub mod nav;
 pub mod overlay;
 pub use craft_drawingml::numfmt;
 pub mod resolve;

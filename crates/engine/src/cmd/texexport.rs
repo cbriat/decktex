@@ -14,6 +14,7 @@
 use std::cell::RefCell;
 use std::fmt::Write as _;
 
+use deckcraft_model::nav;
 use deckcraft_model::overlay::{OverlayPlan, Planned, Range};
 use deckcraft_model::resolve::{self, Ctx};
 use deckcraft_model::text::{Align, Bullet, Paragraph, RunKind, TextBody};
@@ -520,6 +521,10 @@ pub fn beamer(doc: &Presentation, stem: &str) -> TexExport {
         if !is_latin_modern(body) || !others.is_empty() {
             tex.push_str(&fonts_preamble(body, &others));
         }
+        // Beamer sets text in sans serif: a deck in Latin Modern Roman asks for the serif.
+        if body.to_ascii_lowercase().starts_with("latin modern roman") {
+            tex.push_str("\\usefonttheme{serif}\n");
+        }
     }
     tex.push_str("\\usepackage[absolute,overlay]{textpos}\n\\usepackage{tikz}\n\\usetikzlibrary{arrows.meta,fadings}\n");
     let mut charts = false;
@@ -573,10 +578,36 @@ fn frame(tex: &mut String, out: &mut Writer, backdrops: &mut Vec<(String, String
         });
         let _ = writeln!(tex, "\\dcbackdrop{}", letters(i));
     }
+    navigation_tex(tex, out, &ctx, slide);
     for shape in &slide.shapes {
         let x = resolve::xfrm(&ctx, shape);
         shape_tex(tex, out, &ctx, shape, (x.x, x.y, x.w, x.h));
     }
+}
+
+/// The navigation `slide` shows from its master and layout ([`nav`]), filled in for it: it
+/// changes from slide to slide, so it is written in each frame, not in the layout's macro.
+fn navigation_tex(tex: &mut String, out: &mut Writer, ctx: &Ctx, slide: &Slide) {
+    let (show_layout, show_master) = resolve::show_master_shapes(slide, ctx.layout);
+    let mctx = Ctx::for_master(out.doc, ctx.master);
+    let mut shapes: Vec<(&Ctx, &Shape)> = Vec::new();
+    if show_master {
+        shapes.extend(ctx.master.shapes.iter().map(|s| (&mctx, s)));
+    }
+    let lctx = ctx.layout.map(|l| Ctx::for_layout(out.doc, ctx.master, l));
+    if show_layout && let (Some(l), Some(lctx)) = (ctx.layout, lctx.as_ref()) {
+        shapes.extend(l.shapes.iter().map(|s| (lctx, s)));
+    }
+    let plan = std::mem::take(&mut out.plan);
+    out.backdrop = true;
+    for (c, s) in shapes {
+        if let Some(shape) = nav::on_slide(out.doc, slide, s) {
+            let x = resolve::xfrm(c, &shape);
+            shape_tex(tex, out, c, &shape, (x.x, x.y, x.w, x.h));
+        }
+    }
+    out.backdrop = false;
+    out.plan = plan;
 }
 
 /// The background `slide` shows (its own, else its layout's or master's when `slide` is `None`),
@@ -616,14 +647,14 @@ fn backdrop_tex(out: &mut Writer, ctx: &Ctx, slide: &Slide) -> String {
     let (show_layout, show_master) = resolve::show_master_shapes(slide, ctx.layout);
     if show_master {
         let mctx = Ctx::for_master(out.doc, ctx.master);
-        for s in ctx.master.shapes.iter().filter(|s| s.ph.is_none()) {
+        for s in ctx.master.shapes.iter().filter(|s| s.ph.is_none() && nav::kind(s).is_none()) {
             let x = resolve::xfrm(&mctx, s);
             shape_tex(&mut tex, out, &mctx, s, (x.x, x.y, x.w, x.h));
         }
     }
     if show_layout && let Some(l) = ctx.layout {
         let lctx = Ctx::for_layout(out.doc, ctx.master, l);
-        for s in l.shapes.iter().filter(|s| s.ph.is_none()) {
+        for s in l.shapes.iter().filter(|s| s.ph.is_none() && nav::kind(s).is_none()) {
             let x = resolve::xfrm(&lctx, s);
             shape_tex(&mut tex, out, &lctx, s, (x.x, x.y, x.w, x.h));
         }
@@ -1125,12 +1156,12 @@ fn out_index(body: &TextBody, p: &Paragraph) -> usize {
 /// A paragraph's runs: text with its weight, slant, underline and colour; equations; references.
 fn runs_tex(w: &Writer, ctx: &Ctx, shape: &Shape, p: &Paragraph, para_size: f64, scale: f64) -> String {
     let mut out = String::new();
-    // The paragraph's typeface (its first text run's) is switched to once, at its start.
+    // The paragraph's typeface (its first text or field run's) is switched to once, at its start.
     let family = |props: &deckcraft_model::text::RunProps| resolve::font_family(ctx, props);
     let para_family = p
         .runs
         .iter()
-        .find(|r| matches!(r.kind, RunKind::Text) && !r.content().trim().is_empty())
+        .find(|r| matches!(r.kind, RunKind::Text | RunKind::Field { .. }) && !r.content().trim().is_empty())
         .map(|r| family(&resolve::run(ctx, shape, p, &r.props)))
         .unwrap_or_default();
     if let Some(switch) = w.font_switch(&para_family) {
@@ -1178,7 +1209,10 @@ fn runs_tex(w: &Writer, ctx: &Ctx, shape: &Shape, p: &Paragraph, para_size: f64,
                     continue;
                 }
                 let props = resolve::run(ctx, shape, p, &r.props);
-                let mut s = escape(text);
+                let mut s = match &r.kind {
+                    RunKind::Field { field } => field_tex(w.doc, field).unwrap_or_else(|| escape(text)),
+                    _ => escape(text),
+                };
                 if props.bold == Some(true) {
                     s = format!("\\textbf{{{s}}}");
                 }
@@ -1209,6 +1243,17 @@ fn runs_tex(w: &Writer, ctx: &Ctx, shape: &Shape, p: &Paragraph, para_size: f64,
         }
     }
     out
+}
+
+/// Field `kind` as LaTeX: the frame's number and section from beamer (so a field behind every
+/// slide is right on each), the deck's own values for the others; `None` keeps its saved text.
+fn field_tex(doc: &Presentation, kind: &str) -> Option<String> {
+    match kind {
+        "slidenum" if doc.first_slide_number == 1 => Some("\\insertframenumber".to_owned()),
+        "slidenum" => Some(format!("\\number\\numexpr\\insertframenumber+{}\\relax", i64::from(doc.first_slide_number) - 1)),
+        "decktex.section" => Some("\\insertsection".to_owned()),
+        _ => deckcraft_model::nav::field(doc, 0, kind).map(|v| escape(&v)),
+    }
 }
 
 #[cfg(test)]

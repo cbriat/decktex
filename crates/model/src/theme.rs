@@ -272,6 +272,61 @@ pub fn builtin_themes() -> Vec<Theme> {
             "Latin Modern Sans",
             "Latin Modern Sans",
         ),
+        // DeckTeX's academic designs (each with its starter of the same name).
+        t(
+            "Section Bar",
+            scheme(
+                "Section Bar",
+                ["000000", "FFFFFF", "191959", "EEEEF6", "3333B2", "D01C1C", "1E8A1E", "262686", "1953A5", "7A7A7A", "3333B2", "262686"],
+            ),
+            "Latin Modern Sans",
+            "Latin Modern Sans",
+        ),
+        t(
+            "Serif Seminar",
+            scheme(
+                "Serif Seminar",
+                ["000000", "FFFFFF", "5E5E5E", "E3E3E3", "1F7A1F", "B3261E", "1F5FA8", "C76A00", "6A3D9A", "00838F", "1F5FA8", "6A3D9A"],
+            ),
+            "Latin Modern Roman",
+            "Latin Modern Roman",
+        ),
+        t(
+            "Sidebar",
+            scheme(
+                "Sidebar",
+                ["1B1F24", "FFFFFF", "0F4C5C", "E8F0F2", "0F4C5C", "E36414", "5F8D4E", "9A031E", "3A6EA5", "6C757D", "E36414", "9A031E"],
+            ),
+            "Latin Modern Sans",
+            "Latin Modern Sans",
+        ),
+        t(
+            "Info Footer",
+            scheme(
+                "Info Footer",
+                ["111111", "FFFFFF", "2B3A55", "EEF0F4", "2B3A55", "C8962E", "4F7942", "A23B3B", "3F72AF", "7D7D7D", "3F72AF", "A23B3B"],
+            ),
+            "Latin Modern Sans",
+            "Latin Modern Sans",
+        ),
+        t(
+            "Progress Line",
+            scheme(
+                "Progress Line",
+                ["23303B", "FFFFFF", "6B7785", "E6E9ED", "0F9DAA", "E4572E", "76B041", "FFC914", "2E86AB", "8E6C8A", "0F9DAA", "E4572E"],
+            ),
+            "Latin Modern Sans",
+            "Latin Modern Sans",
+        ),
+        t(
+            "Chalkboard",
+            scheme(
+                "Chalkboard",
+                ["F1EEE4", "26392F", "D8D3C4", "324A3E", "F2D16B", "F28C8C", "8FD3E8", "B5E48C", "F7B267", "D3B5E5", "8FD3E8", "F28C8C"],
+            ),
+            "Latin Modern Sans",
+            "Latin Modern Sans",
+        ),
     ]
 }
 

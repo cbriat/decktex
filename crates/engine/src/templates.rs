@@ -6,13 +6,14 @@
 use std::sync::Arc;
 
 use deckcraft_geom::Size;
-use deckcraft_model::text::TextBody;
+use deckcraft_model::text::{RunKind, TextBody};
 use deckcraft_model::{Presentation, defaults};
 use serde_json::Value;
 
 use crate::Result;
 use crate::cmd::{bad, slide::find_layout};
 
+mod academic;
 mod eeci;
 mod zurich;
 
@@ -203,6 +204,89 @@ const STARTERS: &[Starter] = &[
             seed("titleOnly", "A slide with free placement", &[], ""),
         ],
     },
+    Starter {
+        design: Some(academic::section_bar),
+        name: "Section Bar",
+        summary: "A research talk with the sections in a dark band along the top, the current one in white, right-aligned titles over a rule, and the speaker and slide count at the foot",
+        theme: "Section Bar",
+        slides: &[
+            seed("title", "Title of the talk", &["Speaker\nInstitution\nEvent, place and date"], ""),
+            seed("sectionHeader", "Introduction", &["What this part covers"], ""),
+            seed("titleAndContent", "Motivation", &["A first point\n\tA detail\nA second point"], ""),
+            seed("sectionHeader", "Results", &["What this part covers"], ""),
+            seed("twoContent", "Two columns", &["On the left", "On the right"], ""),
+        ],
+    },
+    Starter {
+        design: Some(academic::serif_seminar),
+        name: "Serif Seminar",
+        summary: "A seminar on a plain white page in Latin Modern Roman: large bold titles, a bold subtitle line, small triangle markers",
+        theme: "Serif Seminar",
+        slides: &[
+            seed("title", "Title of the seminar", &["Speaker, institution\nSeminar, place and date"], ""),
+            seed(
+                "titleAndContent",
+                "Aim of the talk",
+                &["What this talk is (and isn't)", "Introductory: an overview of the ideas\nInteractive: please interrupt"],
+                "",
+            ),
+            seed("titleAndContent", "A definition", &["In one sentence", "A first point\n\tA detail\nA second point"], ""),
+            seed("sectionHeader", "The next part", &["What it covers"], ""),
+            seed("titleOnly", "A slide with free placement", &[], ""),
+        ],
+    },
+    Starter {
+        design: Some(academic::sidebar),
+        name: "Sidebar",
+        summary: "A lecture with a band down the left that carries the title, the sections with the current one marked, and the speaker",
+        theme: "Sidebar",
+        slides: &[
+            seed("title", "Title of the lecture", &["Speaker\nCourse, place and date"], ""),
+            seed("sectionHeader", "Background", &["What this part covers"], ""),
+            seed("titleAndContent", "Definitions", &["A first point\n\tA detail\nA second point"], ""),
+            seed("sectionHeader", "Main result", &["What this part covers"], ""),
+            seed("twoContent", "Two columns", &["On the left", "On the right"], ""),
+        ],
+    },
+    Starter {
+        design: Some(academic::info_footer),
+        name: "Info Footer",
+        summary: "A conference talk with titles on a rounded band and a footer of three boxes: speaker, talk title, and section with the slide count",
+        theme: "Info Footer",
+        slides: &[
+            seed("title", "Title of the talk", &["Speaker\nInstitution\nConference, place and date"], ""),
+            seed("sectionHeader", "Problem", &["What this part covers"], ""),
+            seed("titleAndContent", "Setting", &["A first point\n\tA detail\nA second point"], ""),
+            seed("sectionHeader", "Solution", &["What this part covers"], ""),
+            seed("twoContent", "Two columns", &["On the left", "On the right"], ""),
+        ],
+    },
+    Starter {
+        design: Some(academic::progress_line),
+        name: "Progress Line",
+        summary: "A quiet talk on white with a thin line under each title that grows as the talk goes on",
+        theme: "Progress Line",
+        slides: &[
+            seed("title", "Title of the talk", &["Speaker\nInstitution\nEvent, place and date"], ""),
+            seed("titleAndContent", "Outline", &["Where we start\nWhat we show\nWhere it leads"], ""),
+            seed("sectionHeader", "A first part", &["What it covers"], ""),
+            seed("titleAndContent", "A result", &["A first point\n\tA detail\nA second point"], ""),
+            seed("twoContent", "Two columns", &["On the left", "On the right"], ""),
+        ],
+    },
+    Starter {
+        design: Some(academic::chalkboard),
+        name: "Chalkboard",
+        summary: "A lecture on a dark board: chalk-yellow titles over a faint line, light text with dash markers",
+        theme: "Chalkboard",
+        slides: &[
+            seed("title", "Title of the lecture", &["Speaker\nCourse, place and date"], ""),
+            seed("titleAndContent", "Today", &["A first idea\n\tA detail\nA second idea"], ""),
+            seed("sectionHeader", "A first part", &["What it covers"], ""),
+            seed("twoContent", "Two columns", &["On the left", "On the right"], ""),
+            seed("titleOnly", "A slide with free placement", &[], ""),
+        ],
+    },
 ];
 
 /// The starter gallery, in the order File › New shows it.
@@ -278,7 +362,37 @@ pub fn build(name: &str, size: Size) -> Result<Presentation> {
         }
         doc.slides.push(Arc::new(slide));
     }
+    sections_for_navigation(&mut doc, starter);
     Ok(doc)
+}
+
+/// When the design shows the deck's sections (a list of them or the slide's own), each section header of the starter opens a section
+/// named after it (the slides before it are in the unnamed first one), so the starter shows them.
+fn sections_for_navigation(doc: &mut Presentation, starter: &Starter) {
+    let section_field = |s: &deckcraft_model::Shape| {
+        s.text
+            .iter()
+            .flat_map(|t| &t.paragraphs)
+            .flat_map(|p| &p.runs)
+            .any(|r| matches!(&r.kind, RunKind::Field { field } if field == "decktex.section"))
+    };
+    let shows = doc.masters.iter().any(|m| {
+        m.shapes.iter().chain(m.layouts.iter().flat_map(|l| l.shapes.iter())).any(|s| deckcraft_model::nav::kind(s).is_some() || section_field(s))
+    });
+    if !shows || !starter.slides.iter().any(|s| s.layout == "sectionHeader") {
+        return;
+    }
+    let mut sections = vec![deckcraft_model::Section { name: "Default Section".into(), slides: Vec::new() }];
+    for (seed, slide) in starter.slides.iter().zip(&doc.slides) {
+        if seed.layout == "sectionHeader" {
+            sections.push(deckcraft_model::Section { name: seed.title.into(), slides: Vec::new() });
+        }
+        if let Some(last) = sections.last_mut() {
+            last.slides.push(slide.id);
+        }
+    }
+    sections.retain(|s| !s.slides.is_empty());
+    doc.sections = sections;
 }
 
 #[cfg(test)]
@@ -428,5 +542,39 @@ mod tests {
         assert!(tex.contains("% Band (drawing)"));
         assert!(tex.contains("\\item[{\\tikz") && !tex.contains("\\item[■]"), "markers drawn");
         assert!(tex.contains("\\setlength{\\itemsep}"), "the space between items kept");
+    }
+    #[test]
+    fn academic_designs_keep_content_clear_of_their_graphics_and_mark_each_slides_section() {
+        let mut s = Session::new();
+        for name in ["Section Bar", "Serif Seminar", "Sidebar", "Info Footer", "Progress Line", "Chalkboard"] {
+            s.execute("file.new", &json!({"template": name})).unwrap();
+            let doc = s.active().unwrap().doc.clone();
+            let master = &doc.masters[0];
+            let content = master.layouts.iter().find(|l| l.kind == deckcraft_model::LayoutType::TitleAndContent).unwrap();
+            let body = content.shapes.iter().find(|sh| sh.ph_type() == Some(deckcraft_model::PhType::Obj)).and_then(|sh| sh.xfrm).unwrap();
+            let graphics =
+                master.shapes.iter().chain(&content.shapes).filter(|sh| sh.ph.is_none()).filter_map(|sh| sh.xfrm.map(|x| (sh.name.clone(), x)));
+            for (what, g) in graphics {
+                let apart = g.x + g.w <= body.x + 0.5 || body.x + body.w <= g.x + 0.5 || g.y + g.h <= body.y + 0.5 || body.y + body.h <= g.y + 0.5;
+                assert!(apart, "{name}: the content area runs into “{what}”");
+            }
+            assert!(body.x >= 0.0 && body.y >= 0.0 && body.x + body.w <= doc.slide_size.width && body.y + body.h <= doc.slide_size.height, "{name}");
+            // Designs that show sections get the starter's sections, and each slide marks its own.
+            let navs: Vec<_> = master
+                .shapes
+                .iter()
+                .chain(master.layouts.iter().flat_map(|l| &l.shapes))
+                .filter(|sh| deckcraft_model::nav::kind(sh).is_some())
+                .collect();
+            if let Some(bar) = navs.iter().find(|sh| deckcraft_model::nav::kind(sh) != Some(deckcraft_model::nav::Nav::Progress)) {
+                assert!(doc.sections.len() >= 3, "{name}: {:?}", doc.sections);
+                let marked = |i: usize| {
+                    let shown = deckcraft_model::nav::on_slide(&doc, &doc.slides[i], bar).and_then(|sh| sh.text).unwrap();
+                    shown.paragraphs.iter().flat_map(|p| &p.runs).filter(|r| r.props.bold == Some(true)).map(|r| r.text.clone()).collect::<Vec<_>>()
+                };
+                let last = doc.slides.len() - 1;
+                assert!(marked(0).is_empty() && marked(1).len() == 1 && marked(1) != marked(last), "{name}: {:?} {:?}", marked(1), marked(last));
+            }
+        }
     }
 }

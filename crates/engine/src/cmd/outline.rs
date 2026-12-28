@@ -38,8 +38,7 @@ pub(crate) fn kind_of(slide: &Slide) -> Option<Option<usize>> {
 /// Whether section `sec` is outlined (a `\section` in LaTeX): it has a name, and not the one
 /// given to the slides before the first section made (the title slide's, as no beamer section).
 pub(crate) fn outlined(sec: &deckcraft_model::Section) -> bool {
-    let name = sec.name.trim();
-    !name.is_empty() && name != "Default Section"
+    deckcraft_model::nav::listed(sec)
 }
 
 /// Whether `shape` is an outline slide's list (its content placeholder).

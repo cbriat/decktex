@@ -158,11 +158,19 @@ pub(crate) struct SlideFields {
     pub(crate) footer: String,
     /// The local date and time date fields show; `None`: they keep their saved text.
     pub(crate) now: Option<DateTime>,
+    /// The deck fields' values on this slide ([`deckcraft_model::nav::FIELDS`]).
+    pub(crate) deck: Vec<(&'static str, String)>,
 }
 
 impl SlideFields {
     pub(crate) fn new(num: u32, footer: String, opts: &RenderOpts) -> Self {
-        SlideFields { num, date: opts.date_text.clone(), footer, now: opts.now.or_else(DateTime::now_local) }
+        SlideFields { num, date: opts.date_text.clone(), footer, now: opts.now.or_else(DateTime::now_local), deck: Vec::new() }
+    }
+
+    /// The fields of slide `index` of `pres`.
+    pub(crate) fn for_slide(pres: &deckcraft_model::Presentation, index: usize, opts: &RenderOpts) -> Self {
+        let deck = deckcraft_model::nav::FIELDS.iter().filter_map(|k| deckcraft_model::nav::field(pres, index, k).map(|v| (*k, v))).collect();
+        SlideFields { deck, ..Self::new(pres.slide_number(index), pres.header_footer.footer_text.clone(), opts) }
     }
 }
 
@@ -183,7 +191,7 @@ impl Fields for SlideFields {
         if kind == "footer" {
             return Some(self.footer.clone());
         }
-        None
+        self.deck.iter().find(|(k, _)| *k == kind).map(|(_, v)| v.clone())
     }
 }
 

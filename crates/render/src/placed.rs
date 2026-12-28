@@ -60,24 +60,30 @@ pub fn place_slide(pres: &Presentation, index: usize) -> Placed {
     place_slide_with(pres, index, &crate::RenderOpts::default())
 }
 
+/// Master or layout graphic `s` as `slide` shows it: navigation filled in for the slide
+/// ([`deckcraft_model::nav`]), anything else as it is.
+pub(crate) fn for_slide<'a>(pres: &Presentation, slide: &deckcraft_model::Slide, s: &'a Shape) -> std::borrow::Cow<'a, Shape> {
+    deckcraft_model::nav::on_slide(pres, slide, s).map_or(std::borrow::Cow::Borrowed(s), std::borrow::Cow::Owned)
+}
+
 /// [`place_slide`] with the render options the slide was drawn with, so date fields take the same
 /// date and time as the raster (`opts.now`).
 pub fn place_slide_with(pres: &Presentation, index: usize, opts: &crate::RenderOpts) -> Placed {
     let mut out = Placed::default();
     let Some(slide) = pres.slides.get(index) else { return out };
     let Some(rctx) = Ctx::for_slide(pres, slide) else { return out };
-    let fields = SlideFields::new(pres.slide_number(index), pres.header_footer.footer_text.clone(), opts);
+    let fields = SlideFields::for_slide(pres, index, opts);
     let (show_layout, show_master) = resolve::show_master_shapes(slide, rctx.layout);
     if show_master {
         let mctx = Ctx::for_master(pres, rctx.master);
         for s in rctx.master.shapes.iter().filter(|s| s.ph.is_none()) {
-            place(&mut out, &mctx, &fields, s, Affine::IDENTITY, 0, None, false);
+            place(&mut out, &mctx, &fields, &for_slide(pres, slide, s), Affine::IDENTITY, 0, None, false);
         }
     }
     if show_layout && let Some(l) = rctx.layout {
         let lctx = Ctx::for_layout(pres, rctx.master, l);
         for s in l.shapes.iter().filter(|s| s.ph.is_none()) {
-            place(&mut out, &lctx, &fields, s, Affine::IDENTITY, 0, None, false);
+            place(&mut out, &lctx, &fields, &for_slide(pres, slide, s), Affine::IDENTITY, 0, None, false);
         }
     }
     for s in &slide.shapes {
