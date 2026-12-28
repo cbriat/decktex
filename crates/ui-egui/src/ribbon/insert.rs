@@ -86,6 +86,22 @@ fn outline_button(app: &mut SlideApp, ui: &mut Ui) {
     }
 }
 
+/// Deck Field: text that shows the deck's slide count, title, speaker or the slide's section, in the
+/// text being edited or in a new text box.
+fn deck_field_button(ui: &mut Ui) {
+    let button = Button::new(tl!("Deck\nField")).icon(Icon::Bookmark.id()).arrangement(Arrangement::Stacked).popup(PopupKind::Menu).show(ui);
+    Menu::new(tl!("Deck Field")).opened_by(&button.response, Trigger::Click).show(ui, |ui, _| {
+        for (id, label) in [
+            ("insert.slideCount", tl!("Slide Count")),
+            ("insert.talkTitle", tl!("Talk Title")),
+            ("insert.speaker", tl!("Speaker")),
+            ("insert.sectionName", tl!("Section Name")),
+        ] {
+            MenuItem::command(CommandRef::with_params(id, json!({}))).label(label).show(ui);
+        }
+    });
+}
+
 /// Opens the groups for inserting slide content.
 pub(crate) fn insert(app: &mut SlideApp, row: &mut RibbonRow<'_>) {
     row.group(RibbonGroup::new("slides", tl!("Slides"), Icon::NewSlide.id().into()), |ui| {
@@ -286,6 +302,7 @@ pub(crate) fn insert(app: &mut SlideApp, row: &mut RibbonRow<'_>) {
         });
         Button::command("insert.dateTime").icon(Icon::DateTime.id()).arrangement(Arrangement::Stacked).show(ui);
         Button::command("insert.slideNumber").icon(Icon::SlideNumber.id()).arrangement(Arrangement::Stacked).show(ui);
+        deck_field_button(ui);
     });
     row.group(RibbonGroup::new("symbols", tl!("Symbols"), Icon::Symbol.id().into()), |ui| {
         Button::command("text.insertEquation").label(tl!("Equation")).icon(Icon::Equation.id()).arrangement(Arrangement::Stacked).show(ui);

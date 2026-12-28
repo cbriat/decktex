@@ -209,6 +209,20 @@ fn design_options(app: &mut SlideApp, row: &mut RibbonRow<'_>) {
             });
         });
     });
+    // Section navigation on the slide master: each slide shows its own section.
+    row.group(RibbonGroup::new("navigation", tl!("Navigation"), Icon::Section.id().into()), |ui| {
+        let button = Button::new(tl!("Navigation")).icon(Icon::Section.id()).arrangement(Arrangement::Stacked).popup(PopupKind::Menu).show(ui);
+        Menu::new(tl!("Navigation")).opened_by(&button.response, Trigger::Click).show(ui, |ui, _| {
+            for (id, label) in [
+                ("navigation.sections", tl!("Section Bar")),
+                ("navigation.sectionList", tl!("Section List")),
+                ("navigation.progress", tl!("Progress Line")),
+                ("navigation.remove", tl!("Remove Navigation")),
+            ] {
+                MenuItem::command(CommandRef::with_params(id, json!({}))).label(label).show(ui);
+            }
+        });
+    });
     row.group(RibbonGroup::new("slide-size", tl!("Slide Size"), Icon::SlideSize.id().into()), |ui| {
         ui.horizontal(|ui| {
             let button = Button::new(tl!("Slide\nSize")).icon(Icon::SlideSize.id()).arrangement(Arrangement::Stacked).popup(PopupKind::Menu).show(ui);
