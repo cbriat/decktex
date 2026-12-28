@@ -135,6 +135,8 @@ pub(crate) fn show(app: &mut SlideApp, ui: &mut egui::Ui, space: &CanvasSpace) {
             // LaTeX boxes change when TeX's results arrive, not with the document; equation
             // numbers and references when another slide's numbering does.
             (deckcraft_engine::tex::generation(), deckcraft_engine::tex::numbers::signature(render_doc)),
+            // A slide's navigation and deck fields read the title, the sections and the slide count.
+            if let Page::Slide(index) = page { deckcraft_model::nav::signature(render_doc, index) } else { 0 },
             // The interface language the placeholder prompts are drawn in; a master or layout page
             // draws none, so a language switch doesn't redraw it.
             layout.is_none().then(|| crate::i18n::current().code()),

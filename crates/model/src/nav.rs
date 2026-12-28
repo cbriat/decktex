@@ -6,7 +6,7 @@
 //! Deck fields ([`field`]) give text boxes the slide count, the deck's title and author and the
 //! slide's section, for footers.
 
-use crate::text::{Paragraph, Run, TextBody};
+use crate::text::{Paragraph, Run, RunKind, TextBody};
 use crate::{Presentation, Section, Shape, Slide};
 
 /// The tag key of a navigation shape. Its value is a [`Nav`] name.
@@ -117,6 +117,47 @@ pub fn field(pres: &Presentation, index: usize, kind: &str) -> Option<String> {
         }
         _ => None,
     }
+}
+
+/// What slide `index`'s navigation and deck fields read from the deck beyond the slide itself:
+/// its place, the title, speaker, slide count and numbering, and the sections. A slide drawn with
+/// them is redrawn when this changes (a new title, a renamed section, a slide added elsewhere);
+/// 0 for a slide that shows neither, so its picture is kept.
+pub fn signature(pres: &Presentation, index: usize) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let Some(slide) = pres.slides.get(index) else { return 0 };
+    let Some(ctx) = crate::resolve::Ctx::for_slide(pres, slide) else { return 0 };
+    let (show_layout, show_master) = crate::resolve::show_master_shapes(slide, ctx.layout);
+    let mut uses = false;
+    let mut look = |shapes: &[Shape]| {
+        crate::walk(shapes, &mut |sh, _| {
+            uses |= kind(sh).is_some()
+                || sh.text.as_ref().is_some_and(|t| {
+                    t.paragraphs.iter().flat_map(|p| &p.runs).any(|r| matches!(&r.kind, RunKind::Field { field } if field.starts_with("decktex.")))
+                });
+        });
+    };
+    look(&slide.shapes);
+    if show_master {
+        look(&ctx.master.shapes);
+    }
+    if show_layout && let Some(l) = ctx.layout {
+        look(&l.shapes);
+    }
+    if !uses {
+        return 0;
+    }
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    index.hash(&mut h);
+    pres.props.title.hash(&mut h);
+    pres.props.author.hash(&mut h);
+    pres.slides.len().hash(&mut h);
+    pres.slide_number(pres.slides.len().saturating_sub(1)).hash(&mut h);
+    for s in &pres.sections {
+        s.name.hash(&mut h);
+        s.slides.iter().for_each(|id| id.0.hash(&mut h));
+    }
+    h.finish()
 }
 
 /// `pres` for a reader without navigation shapes or deck fields (PowerPoint): each slide gets
@@ -273,6 +314,25 @@ mod tests {
         assert!(out.masters[0].shapes.iter().filter(|s| kind(s).is_some()).all(|s| s.hidden), "the template no longer shows");
         assert!(out.validate().is_empty(), "{:?}", out.validate());
         assert!(baked(&deck(&[("A", 1)])).is_none(), "a deck without navigation is written as it is");
+    }
+
+    #[test]
+    fn a_slide_is_redrawn_when_its_navigation_changes_and_others_are_left_alone() {
+        let plain = deck(&[("A", 2), ("B", 1)]);
+        let mut with_bar = plain.clone();
+        std::sync::Arc::make_mut(&mut with_bar.masters[0]).shapes.push(bar(Nav::Row));
+        // A slide that shows neither navigation nor deck fields keeps its picture whatever the deck does.
+        let mut renamed = plain.clone();
+        renamed.props.title = "Another talk".into();
+        assert_eq!(signature(&plain, 1), 0);
+        assert_eq!(signature(&renamed, 1), 0);
+        // One that shows the section bar is redrawn when a section is renamed or the title changes.
+        let before = signature(&with_bar, 1);
+        let mut section = with_bar.clone();
+        section.sections[1].name = "Renamed".into();
+        let mut title = with_bar.clone();
+        title.props.title = "Another talk".into();
+        assert!(before != 0 && signature(&section, 1) != before && signature(&title, 1) != before);
     }
 
     #[test]

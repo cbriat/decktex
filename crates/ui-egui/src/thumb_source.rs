@@ -79,6 +79,11 @@ impl ThumbSource<ThumbKey> for DeckThumbs {
             self.grayscale,
             deckcraft_engine::tex::generation(),
             deckcraft_engine::tex::numbers::signature(&self.doc),
+            // A slide's navigation and deck fields: its place, the title, sections and slide count.
+            match key {
+                ThumbKey::Slide(id) => self.doc.slides.iter().position(|s| s.id == *id).map_or(0, |i| deckcraft_model::nav::signature(&self.doc, i)),
+                _ => 0,
+            },
         ))
     }
 
