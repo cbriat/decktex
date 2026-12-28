@@ -872,6 +872,10 @@ fn block_tex(out: &mut Writer, ctx: &Ctx, t: &deckcraft_model::table::Table, (_,
         })
         .unwrap_or_default();
     let body = cells.get(1).map(|c| text_tex(out, ctx, &Shape::table_cell(c.body.clone()), &c.body)).unwrap_or_default();
+    // The body as tall as the slide draws it (what is placed over it, such as a picture or text
+    // shown step by step, sits in that room), less the block's own padding.
+    let tall = t.rows.get(1).map_or(0.0, |r| r.height) - 8.0;
+    let body = if tall > 12.0 { format!("\\begin{{minipage}}[t][{}][t]{{\\linewidth}}\n{body}\\end{{minipage}}\n", bp(tall)) } else { body };
     match env {
         "block" | "alertblock" | "exampleblock" => format!("\\begin{{{env}}}{{{title}}}\n{body}\\end{{{env}}}\n"),
         _ => {

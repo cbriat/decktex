@@ -12,6 +12,8 @@ workspace = true
 deckcraft-geom = { workspace = true }
 deckcraft-color = { workspace = true }
 craft-metafile = { workspace = true }
+# PDF pictures (figures from LaTeX talks): drawn by craft-pdf's renderer.
+craft-pdf = { workspace = true, features = ["raster"] }
 # SVG pictures: parsed and drawn within limits (usvg and resvg at the version every Craft app shares).
 craft-svg = { workspace = true, features = ["tree-render"] }
 deckcraft-model = { workspace = true }

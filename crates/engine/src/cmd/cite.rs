@@ -289,53 +289,57 @@ pub(crate) fn reference_paragraphs(doc: &Presentation) -> Vec<Paragraph> {
 }
 
 fn references(s: &mut Session, _p: &Value) -> Result<Value> {
-    let paras = reference_paragraphs(&s.doc()?.doc);
-    if paras.is_empty() {
+    let count = reference_paragraphs(&s.doc()?.doc).len();
+    if count == 0 {
         return Err(bad("cite.references", "the deck cites nothing yet"));
     }
-    let chunks: Vec<Vec<Paragraph>> = paras.chunks(PER_SLIDE).map(<[Paragraph]>::to_vec).collect();
-    let count = paras.len();
-    let slides = chunks.len();
-    s.edit(move |doc, _| {
-        let (name, value) = REFERENCES_TAG;
-        // The old reference slides go; the list is made again at the end of the deck.
-        doc.slides.retain(|sl| !sl.tags.iter().any(|(k, v)| k == name && v == value));
-        let layout = super::slide::find_layout(doc, &json!("titleAndContent"), 0)
-            .or_else(|| super::slide::find_layout(doc, &json!("titleOnly"), 0))
-            .ok_or_else(|| bad("cite.references", "no layout for a list"))?;
-        for (i, chunk) in chunks.into_iter().enumerate() {
-            let mut slide = deckcraft_model::defaults::new_slide(doc, layout).ok_or_else(|| bad("cite.references", super::NO_ID_SPACE))?;
-            slide.tags.push((name.to_owned(), value.to_owned()));
-            let title = if i == 0 { "References".to_owned() } else { format!("References ({})", i + 1) };
-            let mut body_done = false;
-            for sh in &mut slide.shapes {
-                let kind = sh.ph_type();
-                if kind.is_some_and(|k| k.is_title()) {
-                    sh.text = Some(TextBody::from_text(&title));
-                } else if !body_done
-                    && matches!(kind, Some(deckcraft_model::PhType::Obj | deckcraft_model::PhType::Body))
-                    && sh.ph.as_ref().is_some_and(|p| p.idx == 1)
-                {
-                    let mut body = TextBody { paragraphs: chunk.clone(), ..Default::default() };
-                    // A list without bullets, small, shrunk to fit.
-                    for para in &mut body.paragraphs {
-                        para.props.bullet = Some(deckcraft_model::text::Bullet::None);
-                        para.props.margin_left = Some(0.0);
-                        para.props.indent = Some(0.0);
-                        for r in &mut para.runs {
-                            r.props.size = Some(12.0);
-                        }
-                    }
-                    body.body.autofit = Some(deckcraft_model::text::AutoFit::Shrink { font_scale: Some(1.0), line_reduction: 0.0 });
-                    sh.text = Some(body);
-                    body_done = true;
-                }
-            }
-            doc.slides.push(Arc::new(slide));
-        }
-        Ok(Value::Null)
-    })?;
+    let slides = s.edit(reference_slides)?;
     Ok(json!({"slides": slides, "entries": count}))
+}
+
+/// The reference list made again at the end of `doc`, on as many slides as it needs (the old ones
+/// go): the number of slides.
+pub(crate) fn reference_slides(doc: &mut Presentation, _sel: &mut crate::Selection) -> Result<usize> {
+    let paras = reference_paragraphs(doc);
+    let chunks: Vec<Vec<Paragraph>> = paras.chunks(PER_SLIDE).map(<[Paragraph]>::to_vec).collect();
+    let slides = chunks.len();
+    let (name, value) = REFERENCES_TAG;
+    // The old reference slides go; the list is made again at the end of the deck.
+    doc.slides.retain(|sl| !sl.tags.iter().any(|(k, v)| k == name && v == value));
+    let layout = super::slide::find_layout(doc, &json!("titleAndContent"), 0)
+        .or_else(|| super::slide::find_layout(doc, &json!("titleOnly"), 0))
+        .ok_or_else(|| bad("cite.references", "no layout for a list"))?;
+    for (i, chunk) in chunks.into_iter().enumerate() {
+        let mut slide = deckcraft_model::defaults::new_slide(doc, layout).ok_or_else(|| bad("cite.references", super::NO_ID_SPACE))?;
+        slide.tags.push((name.to_owned(), value.to_owned()));
+        let title = if i == 0 { "References".to_owned() } else { format!("References ({})", i + 1) };
+        let mut body_done = false;
+        for sh in &mut slide.shapes {
+            let kind = sh.ph_type();
+            if kind.is_some_and(|k| k.is_title()) {
+                sh.text = Some(TextBody::from_text(&title));
+            } else if !body_done
+                && matches!(kind, Some(deckcraft_model::PhType::Obj | deckcraft_model::PhType::Body))
+                && sh.ph.as_ref().is_some_and(|p| p.idx == 1)
+            {
+                let mut body = TextBody { paragraphs: chunk.clone(), ..Default::default() };
+                // A list without bullets, small, shrunk to fit.
+                for para in &mut body.paragraphs {
+                    para.props.bullet = Some(deckcraft_model::text::Bullet::None);
+                    para.props.margin_left = Some(0.0);
+                    para.props.indent = Some(0.0);
+                    for r in &mut para.runs {
+                        r.props.size = Some(12.0);
+                    }
+                }
+                body.body.autofit = Some(deckcraft_model::text::AutoFit::Shrink { font_scale: Some(1.0), line_reduction: 0.0 });
+                sh.text = Some(body);
+                body_done = true;
+            }
+        }
+        doc.slides.push(Arc::new(slide));
+    }
+    Ok(slides)
 }
 
 #[cfg(test)]

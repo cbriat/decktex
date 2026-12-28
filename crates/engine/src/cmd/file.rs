@@ -142,6 +142,9 @@ pub struct Damage {
     pub slides: Vec<String>,
     /// Content a `.pptx` had that was cut to fit a limit; the file still opened.
     pub warnings: Vec<String>,
+    /// What an import from another kind of document (a LaTeX talk) could not carry over: worth
+    /// checking, but the file is not damaged.
+    pub notes: Vec<String>,
 }
 
 impl Damage {
@@ -155,6 +158,10 @@ pub fn open_checked(name: &str, bytes: &[u8]) -> Result<(Presentation, Damage)> 
     if deckcraft_format::sniff(bytes) {
         let (p, media) = deckcraft_format::load_checked(bytes).map_err(|e| EngineError::Other(e.to_string()))?;
         return Ok((p, Damage { media, ..Default::default() }));
+    }
+    if name.to_ascii_lowercase().ends_with(".tex") {
+        let (p, _, notes) = open_other(name, bytes)?;
+        return Ok((p, Damage { notes, ..Default::default() }));
     }
     open_other(name, bytes).map(|(p, slides, warnings)| (p, Damage { slides, warnings, ..Default::default() }))
 }
@@ -180,6 +187,11 @@ fn open_other(name: &str, bytes: &[u8]) -> Result<(Presentation, Vec<String>, Ve
         return Ok((p, lost, vec![]));
     }
     let lower = name.to_ascii_lowercase();
+    if lower.ends_with(".tex") {
+        // A beamer talk sent as bytes alone: its pictures and bibliography are not at hand.
+        let (p, notes) = crate::beamer::import(&String::from_utf8_lossy(bytes), &|_| None)?;
+        return Ok((p, vec![], notes));
+    }
     let rtf = deckcraft_format::rtf::sniff_rtf(bytes);
     if rtf || lower.ends_with(".txt") || lower.ends_with(".md") {
         let text = if rtf { String::from_utf8_lossy(bytes).into_owned() } else { decode_outline_bytes(bytes) };
@@ -304,6 +316,23 @@ pub struct LoadedFile {
 #[cfg(not(target_arch = "wasm32"))]
 pub fn read_presentation_file(path: &str) -> Result<LoadedFile> {
     let bytes = crate::io::read_file(path).map_err(EngineError::Other)?;
+    if path.to_ascii_lowercase().ends_with(".tex") {
+        // A beamer talk: its pictures and bibliography are read beside it, within the allowed folders.
+        let dir = std::path::Path::new(path).parent().map(std::path::Path::to_path_buf).unwrap_or_default();
+        let read = |rel: &str| -> Option<(String, Vec<u8>)> {
+            let full = dir.join(rel).to_string_lossy().into_owned();
+            crate::file_access::check_read(&full).ok()?;
+            crate::io::read_file(&full).ok().map(|b| (full, b))
+        };
+        let (doc, notes) = crate::beamer::import(&String::from_utf8_lossy(&bytes), &read)?;
+        return Ok(LoadedFile {
+            path: path.to_string(),
+            doc,
+            format: None,
+            powerpoint_source_directory: None,
+            damaged: Damage { notes, ..Default::default() },
+        });
+    }
     load_presentation(path, &bytes, true)
 }
 
@@ -338,6 +367,7 @@ fn adopt_loaded(s: &mut Session, f: LoadedFile) -> Result<Value> {
     let i = add_opened(s, &path, keep_path.then(|| path.clone()), doc);
     s.doc_mut()?.opened_format = format.filter(|_| keep_path);
     report_damage(s, &damaged)?;
+    report_notes(s, &damaged);
     s.doc_mut()?.powerpoint_source_directory = powerpoint_source_directory;
     opened_reply(s, i, &damaged)
 }
@@ -348,7 +378,8 @@ fn opened_reply(s: &Session, i: usize, damaged: &Damage) -> Result<Value> {
     let st = s.doc()?;
     Ok(json!({
         "document": i, "slides": st.doc.slides.len(), "missingFonts": st.missing_fonts,
-        "damagedMedia": damaged.media, "lostSlides": damaged.slides, "importWarnings": damaged.warnings,
+        "damagedMedia": damaged.media, "lostSlides": damaged.slides,
+        "importWarnings": damaged.warnings.iter().chain(&damaged.notes).collect::<Vec<_>>(),
     }))
 }
 
@@ -415,9 +446,23 @@ fn open_bytes(s: &mut Session, p: &Value) -> Result<Value> {
     let (doc, damaged) = open_checked(name, &data)?;
     let i = add_opened(s, name, None, doc);
     report_damage(s, &damaged)?;
-    Ok(
-        json!({"document": i, "missingFonts": s.doc()?.missing_fonts, "damagedMedia": damaged.media, "lostSlides": damaged.slides, "importWarnings": damaged.warnings}),
-    )
+    report_notes(s, &damaged);
+    Ok(json!({
+        "document": i, "missingFonts": s.doc()?.missing_fonts, "damagedMedia": damaged.media, "lostSlides": damaged.slides,
+        "importWarnings": damaged.warnings.iter().chain(&damaged.notes).collect::<Vec<_>>(),
+    }))
+}
+
+/// Tell the user what an import (a LaTeX talk) could not carry over.
+fn report_notes(s: &mut Session, damaged: &Damage) {
+    if damaged.notes.is_empty() {
+        return;
+    }
+    let n = damaged.notes.len();
+    let mut text = format!("Opened from LaTeX. {n} thing{} to check: ", if n == 1 { "" } else { "s" });
+    text.push_str(&damaged.notes.join("; "));
+    text.push_str(". Save it as a DeckTeX file; the .tex file is left as it is.");
+    s.ui_requests.push(crate::UiRequest::Message { text });
 }
 
 /// Tell the user which pictures, media and slides a damaged file lost, and mark the copy repaired.
@@ -457,7 +502,9 @@ fn report_damage(s: &mut Session, damaged: &Damage) -> Result<()> {
 /// Encode the presentation in `format` (`deckcraft`, `pptx`, `potx`, `ppsx`, `outline`, `txt`, `pdf`, `gif`).
 pub fn save_bytes(doc: &Presentation, format: &str) -> Result<Vec<u8>> {
     match format {
-        f @ ("pptx" | "potx" | "ppsx") => deckcraft_pptx::export_as_with(doc, f, &svg_png).map_err(|e| EngineError::Other(e.to_string())),
+        f @ ("pptx" | "potx" | "ppsx") => {
+            deckcraft_pptx::export_as_with(&pdf_pictures_as_png(doc), f, &svg_png).map_err(|e| EngineError::Other(e.to_string()))
+        }
         "outline" => Ok(deckcraft_format::slides_to_outline(doc).into_bytes()),
         "txt" => Ok(outline_txt_bytes(&deckcraft_format::slides_to_outline(doc))),
         "rtf" => Ok(deckcraft_format::rtf::slides_to_rtf(doc).into_bytes()),
@@ -595,6 +642,31 @@ pub fn settle_latex(doc: &Presentation) {
 
 /// The presentation as a beamer document (`stem.tex`) and its pictures (`stem-1.png`…).
 /// The PNG an SVG picture is written with in a PowerPoint file, for readers without SVG.
+/// The presentation with each PDF picture as a PNG drawing of its page (2048 px on its longer
+/// side): PowerPoint files have no PDF pictures. Borrowed as it is when it has none.
+fn pdf_pictures_as_png(doc: &Presentation) -> std::borrow::Cow<'_, Presentation> {
+    if !doc.media.iter().any(|m| m.content_type == "application/pdf" && m.link.is_none()) {
+        return std::borrow::Cow::Borrowed(doc);
+    }
+    let mut out = doc.clone();
+    for m in out.media.iter_mut().filter(|m| m.content_type == "application/pdf" && m.link.is_none()) {
+        let Some(img) = deckcraft_render::pdfpic::rasterize(&m.data, 2048) else { continue };
+        let (width, height) = img.dimensions();
+        let mut pixels = img.into_raw();
+        for px in pixels.chunks_exact_mut(4) {
+            let a = u32::from(px[3]);
+            for c in &mut px[..3] {
+                *c = ((u32::from(*c) * a + 127) / 255) as u8;
+            }
+        }
+        m.data = Arc::new(deckcraft_render::Image { width, height, pixels }.to_png());
+        m.content_type = "image/png".into();
+        let stem = m.name.rsplit_once('.').map_or(m.name.as_str(), |(s, _)| s).to_owned();
+        m.name = format!("{stem}.png");
+    }
+    std::borrow::Cow::Owned(out)
+}
+
 pub(crate) fn svg_png(svg: &[u8]) -> Option<Vec<u8>> {
     super::texexport::as_png(svg)
 }

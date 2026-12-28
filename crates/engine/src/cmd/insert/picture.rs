@@ -70,6 +70,9 @@ pub fn content_type(name: &str, bytes: &[u8]) -> &'static str {
         if l.ends_with(".wmv") || l.ends_with(".asf") { "video/x-ms-wmv" } else { "audio/x-ms-wma" }
     } else if bytes.starts_with(b"caff") {
         "audio/x-caf"
+    } else if bytes.starts_with(b"%PDF-") || l.ends_with(".pdf") && deckcraft_render::pdfpic::is_pdf(bytes) {
+        // A figure from a LaTeX talk: its first page is the picture.
+        "application/pdf"
     } else if l.ends_with(".svg") || bytes.windows(4).take(512).any(|w| w == b"<svg") {
         "image/svg+xml"
     } else if l.ends_with(".aac") {
@@ -121,6 +124,8 @@ fn fitted(s: &Session, bytes: &[u8]) -> (f64, f64) {
         })
         // An SVG's own size, in CSS pixels.
         .or_else(|| deckcraft_render::svg_natural_size(bytes).map(|(w, h)| (w * 0.75, h * 0.75)))
+        // A PDF figure's page size.
+        .or_else(|| deckcraft_render::pdfpic::natural_size(bytes).map(|(w, h)| (w * 0.75, h * 0.75)))
         .unwrap_or((288.0, 216.0));
     let size = s.active().map(|d| d.doc.slide_size).unwrap_or(deckcraft_model::defaults::WIDE);
     let k = (size.width * 0.9 / w.max(1.0)).min(size.height * 0.9 / h.max(1.0)).min(1.0);
@@ -130,7 +135,7 @@ fn fitted(s: &Session, bytes: &[u8]) -> (f64, f64) {
 pub(super) fn picture(s: &mut Session, p: &Value) -> Result<Value> {
     let (name, bytes) = media_bytes(p, "insert.picture")?;
     let ct = content_type(&name, &bytes);
-    if !ct.starts_with("image/") {
+    if !ct.starts_with("image/") && ct != "application/pdf" {
         return Err(bad("insert.picture", format!("{name} is not a picture")));
     }
     if deckcraft_render::decode_image(&bytes).is_none() {
@@ -293,6 +298,38 @@ pub(super) fn video(s: &mut Session, p: &Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::audio_content_type;
+
+    #[test]
+    fn pdf_figures_are_pictures_drawn_on_the_slide_kept_in_latex_and_png_in_powerpoint() {
+        use crate::Session;
+        use serde_json::json;
+        // A figure as LaTeX talks include them: a one-page PDF (a red square on white).
+        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><rect width="200" height="100" fill="white"/><rect x="50" y="10" width="80" height="80" fill="red"/></svg>"#;
+        let pdf = deckcraft_pdf::svg_as_pdf(svg).expect("a PDF");
+        let mut s = Session::with_new();
+        s.execute("slide.new", &json!({"layout": "blank"})).unwrap();
+        let id =
+            s.execute("insert.picture", &json!({"data": crate::cmd::base64_encode(&pdf), "name": "figure.pdf"})).unwrap()["id"].as_u64().unwrap();
+        let st = s.doc().unwrap();
+        let shape = st.doc.slides[1].shapes.iter().find(|sh| u64::from(sh.id.0) == id).unwrap();
+        let x = shape.xfrm.unwrap();
+        assert!((x.w / x.h - 2.0).abs() < 0.05, "the page's shape: {x:?}");
+        // Drawn: red inside the picture.
+        let img = deckcraft_render::render_slide(&st.doc, 1, &deckcraft_render::RenderOpts { scale: 1.0, ..Default::default() });
+        let (cx, cy) = ((x.x + x.w * 0.45) as u32, (x.y + x.h * 0.5) as u32);
+        let px = img.pixel(cx, cy);
+        assert!(px[0] > 200 && px[1] < 60 && px[2] < 60, "red where the square is: {px:?}");
+        // LaTeX includes the PDF itself; a PowerPoint file gets a PNG of it.
+        let files = crate::cmd::file::tex_files(&st.doc, "deck");
+        assert!(files.iter().any(|(name, bytes)| name.ends_with(".pdf") && bytes.starts_with(b"%PDF")));
+        let pptx = crate::cmd::file::save_bytes(&st.doc, "pptx").unwrap();
+        let back = deckcraft_pptx::import(&pptx).unwrap();
+        assert!(back.media.iter().any(|m| m.content_type == "image/png") && back.media.iter().all(|m| m.content_type != "application/pdf"));
+        // A DeckTeX file keeps the PDF.
+        let saved = crate::cmd::file::save_bytes(&st.doc, "deckcraft").unwrap();
+        let reopened = crate::cmd::file::open_presentation("deck.deckcraft", &saved).unwrap();
+        assert!(reopened.media.iter().any(|m| m.content_type == "application/pdf" && m.data.starts_with(b"%PDF")));
+    }
 
     #[test]
     fn audio_content_type_maps_every_audio_only_container() {

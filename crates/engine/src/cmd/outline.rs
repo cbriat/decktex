@@ -72,7 +72,7 @@ fn list(names: &[String], current: Option<usize>) -> Vec<Paragraph> {
 }
 
 /// A new outline slide (`current`: the section it opens, if any).
-fn outline_slide(doc: &mut Presentation, names: &[String], current: Option<usize>) -> Result<Slide> {
+pub(crate) fn outline_slide(doc: &mut Presentation, names: &[String], current: Option<usize>) -> Result<Slide> {
     let layout = super::slide::find_layout(doc, &json!("titleAndContent"), 0).ok_or_else(|| bad("outline.insert", "no layout for a list"))?;
     let mut slide = deckcraft_model::defaults::new_slide(doc, layout).ok_or_else(|| bad("outline.insert", super::NO_ID_SPACE))?;
     slide.tags.push((TAG.to_owned(), current.map_or_else(|| "all".to_owned(), |n| format!("section:{n}"))));

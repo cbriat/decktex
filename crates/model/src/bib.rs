@@ -393,12 +393,12 @@ fn people(e: &BibEntry) -> Vec<(String, String)> {
 }
 
 /// The year an entry gives (or the start of its date).
-fn year(e: &BibEntry) -> String {
+pub fn year(e: &BibEntry) -> String {
     e.field("year").map(plain).or_else(|| e.field("date").map(|d| plain(d).chars().take(4).collect())).unwrap_or_else(|| "n.d.".into())
 }
 
 /// "Aoki", "Aoki and Khammash", "Aoki et al.": the authors as a citation names them.
-fn short_authors(e: &BibEntry) -> String {
+pub fn short_authors(e: &BibEntry) -> String {
     let p = people(e);
     match p.as_slice() {
         [] => plain(e.field("title").unwrap_or(&e.key)).split_whitespace().take(3).collect::<Vec<_>>().join(" "),

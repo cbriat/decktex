@@ -96,7 +96,7 @@ fn setup(s: &mut Session, p: &Value) -> Result<Value> {
     })
 }
 
-fn latex_box(rect: Xfrm, source: &str, size: f64) -> Shape {
+pub(crate) fn latex_box(rect: Xfrm, source: &str, size: f64) -> Shape {
     let mut body = TextBody::from_text(source);
     body.body.wrap = Some(true);
     body.latex = Some(LatexText { source: source.to_owned(), size_pt: size });

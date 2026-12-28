@@ -112,17 +112,18 @@ fn captures_shapes(command: &str) -> bool {
 fn open_request(purpose: &str) -> PickRequest {
     let request = PickRequest::open(purpose);
     match purpose {
-        "picture" => request.filter("Pictures", &["png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff", "svg", "svgz"]),
+        "picture" => request.filter("Pictures", &["png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff", "svg", "svgz", "pdf", "emf", "wmf"]),
         "bibliography" => request.filter("BibTeX", &["bib"]),
         "audio" => request
             .filter("Audio", &["wav", "mp3", "m4a", "m4b", "aac", "flac", "ogg", "oga", "opus", "aif", "aiff", "aifc", "caf", "wma", "weba", "mka"]),
         "video" => request.filter("Video", &["mp4", "m4v", "mov", "webm", "mkv", "wmv"]),
         "theme" => request.filter("Themes and presentations", &["thmx", "pptx", "potx", "ppsx"]).filter("Office Theme", &["thmx"]),
         _ => request
-            .filter("Presentations", &["deckcraft", "pptx", "potx", "ppsx", "ppt", "pot", "pps"])
+            .filter("Presentations", &["deckcraft", "pptx", "potx", "ppsx", "ppt", "pot", "pps", "tex"])
             .filter("DeckCraft", &["deckcraft"])
             .filter("PowerPoint", &["pptx", "potx", "ppsx"])
             .filter("PowerPoint 97-2003", &["ppt", "pot", "pps"])
+            .filter("LaTeX talk (beamer)", &["tex"])
             .filter("Outline", &["txt", "md", "rtf"]),
     }
 }
@@ -145,6 +146,7 @@ fn is_presentation_name(lower: &str) -> bool {
         || lower.ends_with(".ppt")
         || lower.ends_with(".pot")
         || lower.ends_with(".pps")
+        || lower.ends_with(".tex")
 }
 
 /// File → Open keeps the requested operation: a presentation opens, an outline becomes slides.
@@ -167,7 +169,7 @@ fn infer_command(name: &str, bytes: &[u8]) -> Option<&'static str> {
         return Some("file.openBytes");
     }
     let ct = deckcraft_engine::cmd::insert::content_type(name, bytes);
-    if ct.starts_with("image/") {
+    if ct.starts_with("image/") || ct == "application/pdf" {
         Some("insert.picture")
     } else if ct.starts_with("audio/") {
         Some("insert.audio")
@@ -185,7 +187,10 @@ fn command_for(purpose: FilePurpose, name: &str, bytes: &[u8]) -> Result<&'stati
         FilePurpose::Picture => Some("insert.picture"),
         FilePurpose::Audio => Some("insert.audio"),
         FilePurpose::Video => Some("insert.video"),
-        FilePurpose::ChangePicture => deckcraft_engine::cmd::insert::content_type(name, bytes).starts_with("image/").then_some("picture.change"),
+        FilePurpose::ChangePicture => {
+            let ct = deckcraft_engine::cmd::insert::content_type(name, bytes);
+            (ct.starts_with("image/") || ct == "application/pdf").then_some("picture.change")
+        }
         FilePurpose::Open => open_command(name),
         FilePurpose::Infer => infer_command(name, bytes),
     };

@@ -120,6 +120,26 @@ fn text_cell(text: &str, size: f64) -> Cell {
     cell
 }
 
+/// A block of kind `key` (one of [`KINDS`]) in `rect`: its title paragraphs in the coloured bar, its
+/// body paragraphs under it. Row heights are split as the title's `title_h` and the rest.
+pub(crate) fn block_shape(key: &str, title: Vec<Paragraph>, body: Vec<Paragraph>, rect: Xfrm, title_h: f64) -> Shape {
+    let key = kind(key).map_or("block", |k| k.0);
+    let mut title_cell = Cell::new("");
+    title_cell.text = TextBody { paragraphs: title, ..Default::default() };
+    let mut body_cell = Cell::new("");
+    body_cell.text = TextBody { paragraphs: body, ..Default::default() };
+    let mut t = Table {
+        cols: vec![rect.w],
+        rows: vec![Row { height: title_h, cells: vec![title_cell] }, Row { height: (rect.h - title_h).max(20.0), cells: vec![body_cell] }],
+        style: "none".into(),
+        first_row: false,
+        band_row: false,
+        ..Default::default()
+    };
+    paint(&mut t, key);
+    Shape { xfrm: Some(rect), kind: ShapeKind::Table(t), tags: vec![(TAG.to_owned(), key.to_owned())], ..Default::default() }
+}
+
 fn insert(s: &mut Session, p: &Value) -> Result<Value> {
     let key = str_param(p, "kind").unwrap_or("block");
     let (key, default_title, _) = kind(key).ok_or_else(|| bad("insert.block", format!("unknown kind `{key}`")))?;

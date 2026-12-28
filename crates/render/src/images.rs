@@ -119,7 +119,7 @@ fn duotone_rgb(a: &PictureAdjust) -> Option<(deckcraft_color::Rgba, deckcraft_co
     Some((rgb(d, deckcraft_color::Rgba::BLACK), rgb(l, deckcraft_color::Rgba::WHITE)))
 }
 
-/// Decode encoded bytes (PNG, JPEG, GIF, WebP, BMP, TIFF; WMF, EMF and SVG drawn at
+/// Decode encoded bytes (PNG, JPEG, GIF, WebP, BMP, TIFF; WMF, EMF, SVG and PDF drawn at
 /// [`crate::metafile::DEFAULT_SIDE`]) to straight RGBA.
 pub fn decode(bytes: &[u8]) -> Option<image::RgbaImage> {
     decode_at(bytes, crate::metafile::DEFAULT_SIDE)
@@ -135,6 +135,9 @@ fn decode_at(bytes: &[u8], side: u32) -> Option<image::RgbaImage> {
     }
     if crate::svg::is_svg(bytes) {
         return crate::svg::rasterize(bytes, side);
+    }
+    if crate::pdfpic::is_pdf(bytes) {
+        return crate::pdfpic::rasterize(bytes, side);
     }
     decode_raster(bytes, MAX_RGBA)
 }
@@ -191,6 +194,9 @@ pub fn natural_size(bytes: &[u8]) -> Option<(f64, f64)> {
     }
     if crate::svg::is_svg(bytes) {
         return crate::svg::natural_size(bytes);
+    }
+    if crate::pdfpic::is_pdf(bytes) {
+        return crate::pdfpic::natural_size(bytes);
     }
     let (w, h) = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?.into_dimensions().ok()?;
     if w == 0 || h == 0 {
