@@ -18,6 +18,7 @@
 #![forbid(unsafe_code)]
 
 pub mod document;
+pub mod fonts;
 pub mod numbers;
 pub mod vector;
 
@@ -72,12 +73,30 @@ pub fn box_key(latex: &LatexText, width_bp: f64) -> u64 {
     h.finish()
 }
 
-/// The deck's preamble, or the default one.
+/// The preamble the deck's LaTeX is set with, on the slides and in its export alike: its own,
+/// else beamer's with the mathematics of its body font (sans-serif for a sans-serif font, as beamer
+/// sets it, serif otherwise).
 pub fn preamble(deck: &Presentation) -> &str {
-    match &deck.latex {
-        Some(l) if !l.preamble.trim().is_empty() => &l.preamble,
-        _ => DEFAULT_PREAMBLE,
+    equation_preamble(deck, body_is_sans(deck))
+}
+
+/// The preamble the deck's LaTeX boxes are typeset with: [`preamble`], with the deck's body font
+/// set as the `.tex` export sets it ([`fonts::preamble`]) when the deck has no preamble of its own,
+/// so a box's text is in the same typeface on the slide and in the export.
+pub fn box_preamble(deck: &Presentation) -> String {
+    let base = preamble(deck);
+    let own = deck.latex.as_ref().is_some_and(|l| !l.preamble.trim().is_empty());
+    let body = deck.masters.first().map(|m| m.theme.fonts.minor.latin.as_str()).unwrap_or_default();
+    if own || base.contains("fontspec") || fonts::is_latin_modern(body) {
+        return base.to_owned();
     }
+    format!("{}\n{}", base.trim_end(), fonts::preamble(body, &[]))
+}
+
+/// Whether the deck's body font (its first master's minor font) is sans-serif; a deck without
+/// masters counts as sans-serif, as beamer's default.
+pub fn body_is_sans(deck: &Presentation) -> bool {
+    deck.masters.first().is_none_or(|m| is_sans_family(&m.theme.fonts.minor.latin))
 }
 
 /// The preamble an equation is typeset with: the deck's own, else beamer's sans-serif mathematics
@@ -190,8 +209,7 @@ pub fn request(deck: &Presentation) {
     if boxes.is_empty() {
         return;
     }
-    let preamble = preamble(deck).to_owned();
-    service::request(preamble, boxes);
+    service::request(box_preamble(deck), boxes);
 }
 
 /// The result for the box of shape `shape` whose current source, size and width give `key`

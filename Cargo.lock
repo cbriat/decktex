@@ -2811,6 +2811,7 @@ dependencies = [
 name = "deckcraft-tex"
 version = "0.21.0"
 dependencies = [
+ "deckcraft-fonts",
  "deckcraft-model",
  "kurbo",
  "log",

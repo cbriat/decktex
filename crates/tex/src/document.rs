@@ -105,6 +105,102 @@ fn num(x: f64) -> String {
     if s.is_empty() || s == "-" { "0".to_owned() } else { s.to_owned() }
 }
 
+/// The `\\usepackage` commands in `text` outside comments: where each is, and its package names.
+fn package_commands(text: &str) -> Vec<(std::ops::Range<usize>, Vec<String>)> {
+    const CMD: &str = "\\usepackage";
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(found) = text.get(from..).and_then(|t| t.find(CMD)) {
+        let start = from + found;
+        from = start + CMD.len();
+        // (Not `\\usepackageX`, and not after a `%` on its line.)
+        if text.get(from..).and_then(|t| t.chars().next()).is_some_and(char::is_alphabetic) {
+            continue;
+        }
+        let line = text.get(..start).map_or("", |t| t.rsplit('\n').next().unwrap_or(t));
+        if commented(line) {
+            continue;
+        }
+        let mut at = from;
+        let rest = |at: usize| text.get(at..).unwrap_or("");
+        at += rest(at).len() - rest(at).trim_start().len();
+        if rest(at).starts_with('[') {
+            let Some(close) = rest(at).find(']') else { continue };
+            at += close + 1;
+            at += rest(at).len() - rest(at).trim_start().len();
+        }
+        if !rest(at).starts_with('{') {
+            continue;
+        }
+        let Some(close) = rest(at).find('}') else { continue };
+        let names = rest(at).get(1..close).unwrap_or("").split(',').map(|n| n.trim().to_owned()).filter(|n| !n.is_empty()).collect();
+        out.push((start..at + close + 1, names));
+        from = at + close + 1;
+    }
+    out
+}
+
+/// Whether a `%` that is not escaped starts a comment in `line`.
+fn commented(line: &str) -> bool {
+    let mut escaped = false;
+    for c in line.chars() {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' => escaped = true,
+            '%' => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
+/// What boxes' `sources` need in a document beyond `preamble`, as preamble lines: the packages a
+/// box asks for itself (`\\usepackage` in its source, which LaTeX takes only in the preamble),
+/// pgfplots for a plot and TikZ for a picture, unless `preamble` loads them already.
+pub fn extra_packages<'a>(preamble: &str, sources: impl IntoIterator<Item = &'a str>) -> String {
+    let mut loaded: Vec<String> = package_commands(preamble).into_iter().flat_map(|(_, names)| names).collect();
+    let mut out: Vec<String> = Vec::new();
+    let (mut plots, mut pictures) = (false, false);
+    for source in sources {
+        for (range, names) in package_commands(source) {
+            if names.iter().any(|n| !loaded.contains(n)) {
+                out.extend(source.get(range).map(str::to_owned));
+                loaded.extend(names);
+            }
+        }
+        plots |= ["\\begin{axis}", "\\begin{semilogxaxis}", "\\begin{semilogyaxis}", "\\begin{loglogaxis}", "\\addplot"]
+            .iter()
+            .any(|k| source.contains(k));
+        pictures |= source.contains("\\begin{tikzpicture}") || source.contains("\\tikz");
+    }
+    let has = |name: &str| loaded.iter().any(|n| n == name);
+    if plots && !has("pgfplots") {
+        out.push("\\usepackage{pgfplots}\n\\pgfplotsset{compat=1.18}".to_owned());
+    } else if pictures && !plots && !has("tikz") && !has("pgfplots") {
+        out.push("\\usepackage{tikz}".to_owned());
+    }
+    out.join("\n")
+}
+
+/// `source` without its `\\usepackage` commands (they go in the preamble: [`extra_packages`]), each
+/// line kept so TeX's line numbers still point into the box.
+pub fn without_packages(source: &str) -> std::borrow::Cow<'_, str> {
+    let found = package_commands(source);
+    if found.is_empty() {
+        return std::borrow::Cow::Borrowed(source);
+    }
+    let mut out = String::with_capacity(source.len());
+    let mut at = 0;
+    for (range, _) in found {
+        out.push_str(source.get(at..range.start).unwrap_or(""));
+        // (A command spread over lines keeps its line breaks.)
+        out.extend(source.get(range.clone()).unwrap_or("").chars().filter(|c| *c == '\n'));
+        at = range.end;
+    }
+    out.push_str(source.get(at..).unwrap_or(""));
+    std::borrow::Cow::Owned(out)
+}
+
 /// The document of `boxes` after `preamble` (the deck's, or [`DEFAULT_PREAMBLE`] when blank).
 pub fn deck_document(preamble: &str, boxes: &[BoxSpec]) -> DeckDocument {
     let preamble = if preamble.trim().is_empty() { DEFAULT_PREAMBLE } else { preamble };
@@ -113,6 +209,12 @@ pub fn deck_document(preamble: &str, boxes: &[BoxSpec]) -> DeckDocument {
         text.push_str("\\documentclass{article}\n");
     }
     text.push_str(preamble.trim_end());
+    // What the boxes use that the preamble does not load (TikZ, pgfplots, their own packages).
+    let extra = extra_packages(preamble, boxes.iter().map(|b| b.source.as_str()));
+    if !extra.is_empty() {
+        text.push('\n');
+        text.push_str(&extra);
+    }
     text.push_str("\n\\usepackage[active,tightpage]{preview}\n\\setlength\\PreviewBorder{0pt}\n\\begin{document}\n");
     let mut line = text.lines().count() as u32;
     let mut lines = Vec::with_capacity(boxes.len());
@@ -120,7 +222,8 @@ pub fn deck_document(preamble: &str, boxes: &[BoxSpec]) -> DeckDocument {
         let width_pt = (b.width_bp * TEX_PT_PER_BP).max(1.0);
         let size = if b.size_pt.is_finite() { b.size_pt.clamp(2.0, 400.0) } else { 11.0 };
         let refused = refusal(&b.source).is_some();
-        let source = if refused { "" } else { b.source.trim_end_matches(['\n', '\r']) };
+        let kept = without_packages(&b.source);
+        let source = if refused { "" } else { kept.trim_end_matches(['\n', '\r']) };
         let font = format!("\\fontsize{{{}}}{{{}}}\\selectfont", num(size), num(size * 1.2));
         let (open, close) = match b.mode {
             BoxMode::Text => (format!("\\setbox0=\\hbox{{\\begin{{minipage}}[t]{{{}pt}}{font}\n", num(width_pt)), "\n\\end{minipage}}\n"),
@@ -199,6 +302,25 @@ mod tests {
         assert!(!doc.text.contains("x}"));
         assert!(refusal("\\{ ok \\}").is_none());
         assert!(refusal("50\\% {").is_some());
+    }
+
+    #[test]
+    fn a_box_brings_the_packages_it_uses_into_the_preamble() {
+        let picture = "\\begin{tikzpicture}\\draw (0,0) -- (1,1);\\end{tikzpicture}";
+        let plot = "\\begin{tikzpicture}\\begin{axis}\\addplot{x};\\end{axis}\\end{tikzpicture}";
+        let own = "\\usepackage[all]{xy} % a diagram\n\\xymatrix{A \\ar[r] & B}\n% \\usepackage{ignored}";
+        let doc = deck_document("", &[spec(picture), spec(plot), spec(own)]);
+        let (preamble, body) = doc.text.split_once("\\begin{document}").unwrap();
+        // A plot brings pgfplots (which loads TikZ), a box's own package goes before the document,
+        // a commented one does not.
+        assert!(preamble.contains("\\usepackage{pgfplots}") && preamble.contains("\\usepackage[all]{xy}"));
+        assert!(!preamble.contains("ignored") && !body.contains("\\usepackage[all]{xy}"));
+        // Each box keeps its lines, so TeX's line numbers still point into it.
+        let (first, last) = doc.lines[2].unwrap();
+        assert_eq!(last - first + 1, own.lines().count() as u32);
+        // A preamble that loads a package is not given it again; a picture alone brings TikZ.
+        assert_eq!(extra_packages("\\usepackage{tikz}", [picture]), "");
+        assert_eq!(extra_packages("", [picture]), "\\usepackage{tikz}");
     }
 
     #[test]

@@ -155,7 +155,7 @@ impl Writer<'_> {
             fonts.push(family.to_owned());
             fonts.len() - 1
         });
-        Some(format!("\\dcfont{}", letters(i)))
+        Some(format!("\\dcfont{}", deckcraft_tex::fonts::letters(i)))
     }
 
     fn note(&mut self, what: String) {
@@ -362,117 +362,6 @@ fn latex_text(text: &str) -> String {
     out
 }
 
-/// `i` as letters for a macro name: A…Z, AA, AB…
-fn letters(i: usize) -> String {
-    let mut i = i;
-    let mut out = Vec::new();
-    loop {
-        out.push(b'A' + (i % 26) as u8);
-        if i < 26 {
-            break;
-        }
-        i = i / 26 - 1;
-    }
-    out.reverse();
-    String::from_utf8(out).unwrap_or_default()
-}
-
-/// Whether LaTeX's own Latin Modern (`lmodern`) already sets `family`.
-fn is_latin_modern(family: &str) -> bool {
-    let f = family.to_ascii_lowercase();
-    f.is_empty() || f.starts_with("latin modern") || f.starts_with("lm ") || f == "lmodern"
-}
-
-/// The preamble lines that set the deck's typefaces with fontspec: body text in `body`, and
-/// `\dcfontA`… for the other families runs use. Each family, or else one of the stand-ins
-/// DeckCraft draws it with, is used only if it is installed; pdfLaTeX keeps Latin Modern.
-fn fonts_preamble(body: &str, others: &[String]) -> String {
-    // Each step tries a typeface in turn: by name (`\IfFontExistsTF`), or from the files DeckCraft
-    // draws the family with where TeX may not look (an Office app's own fonts); `last` runs when
-    // none is there. `set` takes fontspec's font argument: `{Name}` or `{File.ttf}[Path=…]`.
-    let chain = |family: &str, set: &dyn Fn(&str) -> String, last: &str| {
-        let mut steps = Vec::new();
-        // A name of the regular face alone ("CMU Serif Roman"): its family first, so that bold and
-        // italic come with it.
-        if let Some(stem) = [" Roman", " Regular"].iter().find_map(|w| family.strip_suffix(w)).filter(|s| !s.trim().is_empty()) {
-            steps.push((format!("\\IfFontExistsTF{{{stem}}}"), format!("{{{stem}}}")));
-        }
-        steps.push((format!("\\IfFontExistsTF{{{family}}}"), format!("{{{family}}}")));
-        steps.extend(family_files(family));
-        steps.extend(
-            deckcraft_fonts::substitutes(family)
-                .iter()
-                .filter(|s| !s.eq_ignore_ascii_case(family))
-                .map(|s| (format!("\\IfFontExistsTF{{{s}}}"), format!("{{{s}}}"))),
-        );
-        // One step a line: `\IfFontExistsTF{A}{…}{%` ⏎ `\IfFontExistsTF{B}{…}{%` ⏎ `last}}`.
-        let mut out = String::new();
-        for (test, font) in &steps {
-            let _ = writeln!(out, "{test}{{{}}}{{%", set(font));
-        }
-        out.push_str(last);
-        out.push_str(&"}".repeat(steps.len()));
-        out
-    };
-    let mut tex = String::new();
-    tex.push_str("% The deck's typefaces (LuaLaTeX or XeLaTeX; pdfLaTeX keeps Latin Modern). A typeface that is\n");
-    tex.push_str("% not installed gives way to the next one named, then to Latin Modern.\n");
-    tex.push_str("\\usepackage{iftex}\n\\iftutex\n\\usepackage{fontspec}\n");
-    if !is_latin_modern(body) {
-        let _ = writeln!(tex, "{}", chain(body, &|n| format!("\\setmainfont{n}\\setsansfont{n}"), ""));
-    }
-    for (i, f) in others.iter().enumerate() {
-        let m = format!("\\dcfont{}", letters(i));
-        let _ = writeln!(tex, "{}", chain(f, &|n| format!("\\newfontfamily{m}{n}"), &format!("\\newcommand{m}{{}}")));
-    }
-    if !others.is_empty() {
-        tex.push_str("\\else\n");
-        for i in 0..others.len() {
-            let _ = writeln!(tex, "\\newcommand\\dcfont{}{{}}", letters(i));
-        }
-    }
-    tex.push_str("\\fi\n");
-    tex
-}
-
-/// A step for [`fonts_preamble`] that loads `family` from the files DeckCraft draws it with: the
-/// test (`\IfFileExists` on its regular face) and fontspec's font argument, with the bold, italic
-/// and bold italic faces kept in the same folder. `None` when the family has no file DeckCraft
-/// knows, or its path has characters TeX reads as commands.
-fn family_files(family: &str) -> Option<(String, String)> {
-    let files = deckcraft_fonts::FontDb::global().face_files(family);
-    let pick = |italic: bool, weight: f64, bold: bool| {
-        files
-            .iter()
-            .filter(|f| f.italic == italic && (f64::from(f.weight) >= 600.0) == bold)
-            .min_by(|a, b| (f64::from(a.weight) - weight).abs().total_cmp(&(f64::from(b.weight) - weight).abs()))
-    };
-    let regular = pick(false, 400.0, false)?;
-    let dir = regular.path.parent()?;
-    let plain = |p: &std::path::Path| p.to_str().filter(|t| !t.chars().any(|c| "#%&{}\\^$~_".contains(c))).map(str::to_owned);
-    let (dir_text, file) = (plain(dir)?, plain(std::path::Path::new(regular.path.file_name()?))?);
-    let mut options = vec![format!("Path={{{dir_text}/}}")];
-    if regular.index > 0 {
-        options.push(format!("FontIndex={}", regular.index));
-    }
-    let mut bold = false;
-    for (key, face) in [("BoldFont", pick(false, 700.0, true)), ("ItalicFont", pick(true, 400.0, false)), ("BoldItalicFont", pick(true, 700.0, true))]
-    {
-        // (A face in another folder or inside a collection stays out: fontspec takes one path.)
-        if let Some(f) = face.filter(|f| f.index == 0 && f.path.parent() == Some(dir))
-            && let Some(name) = f.path.file_name().and_then(|n| plain(std::path::Path::new(n)))
-        {
-            bold |= key == "BoldFont";
-            options.push(format!("{key}={{{name}}}"));
-        }
-    }
-    // Without a bold face DeckCraft draws bold with a heavier stroke; so does fontspec.
-    if !bold {
-        options.push("AutoFakeBold=2".to_owned());
-    }
-    Some((format!("\\IfFileExists{{{}}}", plain(&regular.path)?), format!("{{{file}}}[{}]", options.join(","))))
-}
-
 /// Steps as an overlay specification: `2-`, `1-3`, `1,3-`.
 fn ranges(r: &[Range]) -> String {
     r.iter()
@@ -503,8 +392,8 @@ pub(crate) fn as_png(bytes: &[u8]) -> Option<Vec<u8>> {
 /// `doc` as a beamer document whose pictures are named after `stem`.
 pub fn beamer(doc: &Presentation, stem: &str) -> TexExport {
     let minor = doc.masters.first().map(|m| m.theme.fonts.minor.latin.clone()).unwrap_or_default();
-    let sans = doc.masters.first().is_none_or(|_| deckcraft_tex::is_sans_family(&minor));
-    let preamble = deckcraft_tex::equation_preamble(doc, sans);
+    // The slides' own preamble, so the export sets the deck's LaTeX as they show it.
+    let preamble = deckcraft_tex::preamble(doc);
     // A deck preamble that sets its own typefaces keeps them.
     let body_font = (!preamble.contains("fontspec")).then_some(minor);
     let mut out = Writer {
@@ -553,7 +442,13 @@ pub fn beamer(doc: &Presentation, stem: &str) -> TexExport {
             }
         }
         let _ = writeln!(frames, "\n% Slide {}", i + 1);
-        frames.push_str("\\begin{frame}[plain]\n");
+        // A LaTeX box with `&` (a TikZ matrix, a commutative diagram, an array) needs a fragile
+        // frame: beamer reads a frame's body as an argument, which fixes `&`'s meaning too soon.
+        let mut ampersand = false;
+        deckcraft_model::walk(&slide.shapes, &mut |sh, _| {
+            ampersand |= sh.text.as_ref().and_then(|t| t.latex.as_ref()).is_some_and(|l| l.source.contains('&'));
+        });
+        frames.push_str(if ampersand { "\\begin{frame}[plain,fragile]\n" } else { "\\begin{frame}[plain]\n" });
         out.slide = i;
         out.toc = super::outline::kind_of(slide);
         // The steps the slide show plays, written out (a `\pause` before a placed block would not
@@ -594,8 +489,8 @@ pub fn beamer(doc: &Presentation, stem: &str) -> TexExport {
     tex.push_str("\\setbeamertemplate{navigation symbols}{}\n");
     if let Some(body) = &out.body_font {
         let others = out.fonts.borrow();
-        if !is_latin_modern(body) || !others.is_empty() {
-            tex.push_str(&fonts_preamble(body, &others));
+        if !deckcraft_tex::fonts::is_latin_modern(body) || !others.is_empty() {
+            tex.push_str(&deckcraft_tex::fonts::preamble(body, &others));
         }
         // Beamer sets text in sans serif: a deck in Latin Modern Roman asks for the serif.
         if body.to_ascii_lowercase().starts_with("latin modern roman") {
@@ -609,6 +504,13 @@ pub fn beamer(doc: &Presentation, stem: &str) -> TexExport {
     }
     if charts {
         tex.push_str("\\usepackage{pgfplots}\n\\pgfplotsset{compat=1.18}\n");
+    }
+    // What the LaTeX boxes use beyond that: pgfplots for a plot, and the packages a box asks for.
+    let sources: Vec<String> = deckcraft_tex::boxes(doc).into_iter().map(|b| b.source).collect();
+    let extra = deckcraft_tex::document::extra_packages(&tex, sources.iter().map(String::as_str));
+    if !extra.is_empty() {
+        tex.push_str(&extra);
+        tex.push('\n');
     }
     // Citations: natbib, bracketed as the slides show them (numbers when they are numbered).
     if !deckcraft_model::bib::cited_keys(doc).is_empty() {
@@ -636,7 +538,7 @@ pub fn beamer(doc: &Presentation, stem: &str) -> TexExport {
     }
     for (i, (body, label)) in backdrops.iter().enumerate() {
         let _ = writeln!(tex, "% What shows behind the slides of {label}: change it here for all of them.");
-        let _ = write!(tex, "\\newcommand{{\\dcbackdrop{}}}{{%\n{body}}}\n", letters(i));
+        let _ = write!(tex, "\\newcommand{{\\dcbackdrop{}}}{{%\n{body}}}\n", deckcraft_tex::fonts::letters(i));
     }
     tex.push_str("\\begin{document}\n");
     tex.push_str(&frames);
@@ -662,7 +564,7 @@ fn frame(tex: &mut String, out: &mut Writer, backdrops: &mut Vec<(String, String
             backdrops.push((body, label));
             backdrops.len() - 1
         });
-        let _ = writeln!(tex, "\\dcbackdrop{}", letters(i));
+        let _ = writeln!(tex, "\\dcbackdrop{}", deckcraft_tex::fonts::letters(i));
     }
     navigation_tex(tex, out, &ctx, slide);
     for shape in &slide.shapes {
@@ -816,7 +718,16 @@ fn shape_tex(tex: &mut String, out: &mut Writer, ctx: &Ctx, shape: &Shape, (x, y
                 tex.push_str("\\end{textblock*}\n");
             }
             match &shape.text {
-                Some(t) if t.latex.is_some() => t.latex.as_ref().map(|l| format!("{}\n", l.source.trim_end())).unwrap_or_default(),
+                // At the box's own size, as the slide sets it (its `\\usepackage` lines are in the preamble).
+                Some(t) if t.latex.is_some() => t
+                    .latex
+                    .as_ref()
+                    .map(|l| {
+                        let size = l.size();
+                        let source = deckcraft_tex::document::without_packages(&l.source);
+                        format!("{{\\fontsize{{{}}}{{{}}}\\selectfont\n{}\n}}\n", round(size), round(size * 1.2), source.trim_end())
+                    })
+                    .unwrap_or_default(),
                 Some(t) if !t.is_empty() => {
                     let lines = line_metrics(ctx, shape, t, (w, h));
                     text_tex(out, ctx, shape, t, Some(&lines))
@@ -1827,8 +1738,45 @@ mod tests {
     }
 
     #[test]
+    fn a_latex_box_with_its_own_packages_and_a_diagram_exports_as_it_typesets() {
+        let mut s = Session::with_new();
+        let source = "\\usepackage{tikz-cd}\n\\begin{tikzcd} A \\arrow[r] & B \\end{tikzcd}";
+        s.execute("latex.insertBox", &json!({"rect": [40, 40, 400, 200], "source": source, "size": 14})).unwrap();
+        let tex = beamer(&s.doc().unwrap().doc, "deck").tex;
+        let (preamble, body) = tex.split_once("\\begin{document}").unwrap();
+        assert!(preamble.contains("\\usepackage{tikz-cd}") && !body.contains("\\usepackage{tikz-cd}"));
+        // `&` in the frame: fragile. The box at its own size.
+        let frame = body.split("\\begin{frame}").find(|f| f.contains("tikzcd")).unwrap();
+        assert!(frame.starts_with("[plain,fragile]"), "{frame}");
+        let at = frame.find("\\begin{tikzcd}").unwrap();
+        assert!(frame[..at].trim_end().ends_with("{\\fontsize{14}{16.8}\\selectfont"), "{frame}");
+    }
+
+    #[test]
+    fn latex_boxes_are_typeset_with_the_preamble_and_fonts_the_export_writes() {
+        // A deck in Open Sans: its boxes get the export's own font lines, and the same mathematics.
+        let mut s = Session::with_new();
+        s.execute("file.new", &json!({"template": "Briefing"})).unwrap();
+        let doc = &s.doc().unwrap().doc;
+        let (boxes, tex) = (deckcraft_tex::box_preamble(doc), beamer(doc, "deck").tex);
+        let (export, _) = tex.split_once("\\begin{document}").unwrap();
+        assert!(export.contains(deckcraft_tex::preamble(doc).trim_end()), "the same base preamble");
+        let fonts: Vec<&str> = boxes.lines().filter(|l| l.contains("Open Sans")).collect();
+        assert!(!fonts.is_empty() && fonts.iter().all(|l| export.contains(l)), "{boxes}");
+        // A deck in Latin Modern needs no font lines; a deck's own preamble is taken as it is.
+        let plain = Session::with_new();
+        let doc = &plain.doc().unwrap().doc;
+        assert_eq!(deckcraft_tex::box_preamble(doc), deckcraft_tex::preamble(doc));
+        let mut own = Session::with_new();
+        own.execute("file.new", &json!({"template": "Briefing"})).unwrap();
+        own.execute("latex.setPreamble", &json!({"preamble": "\\documentclass{beamer}\n\\usepackage{tikz}"})).unwrap();
+        let doc = &own.doc().unwrap().doc;
+        assert_eq!(deckcraft_tex::box_preamble(doc), "\\documentclass{beamer}\n\\usepackage{tikz}");
+    }
+
+    #[test]
     fn a_regular_face_name_tries_its_family_first() {
-        let pre = super::fonts_preamble("CMU Serif Roman", &[]);
+        let pre = deckcraft_tex::fonts::preamble("CMU Serif Roman", &[]);
         let (family, face) = (pre.find("\\IfFontExistsTF{CMU Serif}").expect("the family"), pre.find("\\IfFontExistsTF{CMU Serif Roman}").unwrap());
         assert!(family < face, "{pre}");
     }
