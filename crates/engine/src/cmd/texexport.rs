@@ -727,7 +727,10 @@ fn shape_tex(tex: &mut String, out: &mut Writer, ctx: &Ctx, shape: &Shape, (x, y
             }
             match &shape.text {
                 Some(t) if t.latex.is_some() => t.latex.as_ref().map(|l| format!("{}\n", l.source.trim_end())).unwrap_or_default(),
-                Some(t) if !t.is_empty() => text_tex(out, ctx, shape, t),
+                Some(t) if !t.is_empty() => {
+                    let lines = line_metrics(ctx, shape, t, (w, h));
+                    text_tex(out, ctx, shape, t, Some(&lines))
+                }
                 _ => return,
             }
         }
@@ -760,7 +763,9 @@ fn shape_tex(tex: &mut String, out: &mut Writer, ctx: &Ctx, shape: &Shape, (x, y
     {
         let tall = (h - t - b.inset_b.unwrap_or(3.6)).max(1.0);
         open.push_str(&format!("\\begin{{minipage}}[t][{}][{pos}]{{{}}}\n", bp(tall), bp(bw)));
-        close.insert_str(0, "\\end{minipage}\n");
+        // (Ending on glue counts the last line's depth in the box's height: otherwise it hangs
+        // under the box, and text set at the bottom sits a descent too low.)
+        close.insert_str(0, "\\vspace{0pt}\n\\end{minipage}\n");
     }
     tex.push_str(&open);
     tex.push_str(&body);
@@ -902,7 +907,7 @@ fn block_tex(out: &mut Writer, ctx: &Ctx, t: &deckcraft_model::table::Table, (_,
                 .join(" ")
         })
         .unwrap_or_default();
-    let body = cells.get(1).map(|c| text_tex(out, ctx, &Shape::table_cell(c.body.clone()), &c.body)).unwrap_or_default();
+    let body = cells.get(1).map(|c| text_tex(out, ctx, &Shape::table_cell(c.body.clone()), &c.body, None)).unwrap_or_default();
     // The body as tall as the slide draws it (what is placed over it, such as a picture or text
     // shown step by step, sits in that room), less the block's own padding.
     let tall = t.rows.get(1).map_or(0.0, |r| r.height) - 8.0;
@@ -962,7 +967,7 @@ fn table_tex(out: &Writer, ctx: &Ctx, shape: &Shape, t: &deckcraft_model::table:
             let cell = Shape::table_cell(c.body.clone());
             let b = &c.body.body;
             Some(super::tikz::TableText {
-                latex: text_tex(out, ctx, &cell, &c.body),
+                latex: text_tex(out, ctx, &cell, &c.body, None),
                 anchor: b.anchor,
                 margins: [b.inset_l.unwrap_or(7.2), b.inset_r.unwrap_or(7.2), b.inset_t.unwrap_or(3.6), b.inset_b.unwrap_or(3.6)],
             })
@@ -1037,17 +1042,46 @@ fn list_of(bullet: &Option<Bullet>) -> Option<&'static str> {
 }
 
 /// A text body: its paragraphs with their lists, sizes, alignment and overlays.
-fn text_tex(w: &Writer, ctx: &Ctx, shape: &Shape, body: &TextBody) -> String {
+/// Each paragraph's lines as DeckCraft lays them out in a `w`×`h` shape: the first line's height
+/// above its baseline, the last line's depth under it, and the pitch from line to line.
+fn line_metrics(ctx: &Ctx, shape: &Shape, body: &TextBody, (w, h): (f64, f64)) -> Vec<Option<(f64, f64, f64)>> {
+    let rect = deckcraft_render::shape_geometry(shape, w, h).text_rect;
+    let opts = deckcraft_text::Opts { rect, fields: &deckcraft_text::NoFields, prompt_color: None, no_shrink: false };
+    let l = deckcraft_text::layout(ctx, shape, body, &opts);
+    l.para_lines
+        .iter()
+        .map(|&(first, n)| {
+            let (a, z) = (l.lines.get(first)?, l.lines.get(first + n.max(1) - 1)?);
+            let (up, down, pitch) = (a.baseline - a.top, z.bottom - z.baseline, a.bottom - a.top);
+            (up.is_finite() && down.is_finite() && pitch > 0.0).then_some((up.max(0.0), down.max(0.0), pitch))
+        })
+        .collect()
+}
+
+/// A body's paragraphs. With `lines` (from [`line_metrics`]) each paragraph's lines stand as
+/// DeckCraft draws them: struts give its first line DeckCraft's height and its last line its
+/// depth, and its lines DeckCraft's pitch, so text set at a box's top or bottom lands where it
+/// does on the slide rather than at its letters' own height.
+fn text_tex(w: &Writer, ctx: &Ctx, shape: &Shape, body: &TextBody, lines: Option<&[Option<(f64, f64, f64)>]>) -> String {
     if let Some(current) = w.toc
         && super::outline::is_list(shape)
     {
         return toc_tex(ctx, shape, body, current);
     }
     let mut out = String::new();
+    if lines.is_some() {
+        // Lines meet at their struts: TeX adds no gap of its own where they touch.
+        out.push_str("\\lineskip=0pt\\lineskiplimit=0pt\n");
+    }
     // The lists open around the current paragraph: (environment, level).
     let mut open: Vec<(&'static str, u8)> = Vec::new();
-    for p in &body.paragraphs {
+    let last = body.paragraphs.len().saturating_sub(1);
+    // The first paragraph's space before and the last one's space after count only where the
+    // body says so, as on the slide.
+    let ends = resolve::body(ctx, shape).space_first_last == Some(true);
+    for (i, p) in body.paragraphs.iter().enumerate() {
         let props = resolve::para(ctx, shape, p);
+        let metrics = lines.and_then(|l| l.get(i).copied().flatten());
         // An empty paragraph is no item: it ends the lists around it.
         let blank = p.runs.iter().all(|r| r.content().trim().is_empty());
         let list = if blank { None } else { list_of(&props.bullet) };
@@ -1082,7 +1116,9 @@ fn text_tex(w: &Writer, ctx: &Ctx, shape: &Shape, body: &TextBody) -> String {
         };
         let size = size * scale;
         let text = runs_tex(w, ctx, shape, p, size, scale);
-        let sized = format!("\\fontsize{{{}}}{{{}}}\\selectfont ", round(size), round(size * 1.2));
+        let pitch = metrics.map_or(size * 1.2, |(_, _, pitch)| pitch);
+        let sized = format!("\\fontsize{{{}}}{{{}}}\\selectfont ", round(size), round(pitch));
+        let strut = metrics.map_or_else(String::new, |(up, down, _)| format!("\\rule[-{}]{{0pt}}{{{}}}", bp(down), bp(up + down)));
         // PowerPoint's spacing around paragraphs: points, or a share of a line.
         let line = size * 1.2;
         let space = |sp: &Option<deckcraft_model::text::Spacing>| match sp {
@@ -1090,7 +1126,9 @@ fn text_tex(w: &Writer, ctx: &Ctx, shape: &Shape, body: &TextBody) -> String {
             Some(deckcraft_model::text::Spacing::Pct(f)) => f * line,
             None => 0.0,
         };
-        let (before, after) = (space(&props.space_before), space(&props.space_after));
+        let between = space(&props.space_before);
+        let before = if i == 0 && !ends { 0.0 } else { between };
+        let after = if i == last && !ends { 0.0 } else { space(&props.space_after) };
         // A list opens here; the space before its items, between them.
         if let Some(env) = list
             && open.last().is_none_or(|&(_, level)| level < p.level)
@@ -1100,8 +1138,8 @@ fn text_tex(w: &Writer, ctx: &Ctx, shape: &Shape, body: &TextBody) -> String {
                 let _ = writeln!(out, "\\vspace{{{}}}", bp(before));
             }
             let _ = writeln!(out, "\\begin{{{env}}}");
-            if before > 0.05 {
-                let _ = writeln!(out, "\\setlength{{\\itemsep}}{{{}}}", bp(before));
+            if between > 0.05 {
+                let _ = writeln!(out, "\\setlength{{\\itemsep}}{{{}}}", bp(between));
             }
             open.push((env, p.level));
         }
@@ -1110,7 +1148,8 @@ fn text_tex(w: &Writer, ctx: &Ctx, shape: &Shape, body: &TextBody) -> String {
         }
         // An empty paragraph is an empty line, as tall as its text would be.
         if blank {
-            let _ = writeln!(out, "{{{sized}\\mbox{{}}\\par}}");
+            let empty = if strut.is_empty() { "\\mbox{}" } else { strut.as_str() };
+            let _ = writeln!(out, "{{{sized}{empty}\\par}}");
             continue;
         }
         let align = match props.align {
@@ -1133,10 +1172,10 @@ fn text_tex(w: &Writer, ctx: &Ctx, shape: &Shape, body: &TextBody) -> String {
             };
             let item = item_spec.map_or_else(|| format!("\\item{label} "), |s| format!("\\item{}{label} ", spec(&s)));
             let (o, c) = wrap(if only { steps.as_deref() } else { None }, only, alert.as_deref());
-            let _ = writeln!(out, "{item}{o}{{{sized}{text}}}{}", c.trim_end());
+            let _ = writeln!(out, "{item}{o}{{{sized}{strut}{text}{strut}}}{}", c.trim_end());
         } else {
             let (o, c) = wrap(steps.as_deref(), only, alert.as_deref());
-            let _ = writeln!(out, "{o}{{{align}{sized}{text}\\par}}{}", c.trim_end());
+            let _ = writeln!(out, "{o}{{{align}{sized}{strut}{text}{strut}\\par}}{}", c.trim_end());
             if after > 0.05 {
                 let _ = writeln!(out, "\\vspace{{{}}}", bp(after));
             }
@@ -1292,6 +1331,42 @@ mod tests {
     }
 
     #[test]
+    fn paragraphs_keep_the_slides_line_heights_and_spacing() {
+        let mut s = Session::with_new();
+        s.execute("insert.textBox", &json!({"rect": [40, 60, 400, 300]})).unwrap();
+        s.execute("text.insert", &json!({"text": "Small\nLarge"})).unwrap();
+        s.execute("text.select", &json!({"anchor": [0, 0], "caret": [1, 5]})).unwrap();
+        s.execute("format.paragraph", &json!({"spaceBefore": 12})).unwrap();
+        s.execute("text.select", &json!({"anchor": [0, 0], "caret": [0, 5]})).unwrap();
+        s.execute("format.size", &json!({"size": 20})).unwrap();
+        s.execute("text.select", &json!({"anchor": [1, 0], "caret": [1, 5]})).unwrap();
+        s.execute("format.size", &json!({"size": 40})).unwrap();
+        let tex = beamer(&s.doc().unwrap().doc, "deck").tex;
+        let num = |t: &str, open: &str| -> f64 {
+            let at = t.find(open).map(|i| i + open.len()).unwrap();
+            t[at..].split(['b', '}']).next().unwrap().parse().unwrap()
+        };
+        // A paragraph's strut and its line pitch, as written.
+        let para = |word: &str| {
+            let line = tex.lines().find(|l| l.contains(word) && l.contains("\\fontsize")).unwrap();
+            let pitch = num(line.split("\\fontsize").nth(1).unwrap().split_once('}').unwrap().1, "{");
+            let tall = num(line.split("\\rule").nth(1).unwrap().split_once("{0pt}").unwrap().1, "{");
+            (pitch, tall)
+        };
+        let (small, large) = (para("Small"), para("Large"));
+        assert!(large.1 > small.1, "the larger text's line is taller: {small:?} {large:?}");
+        // Lines meet at their struts: each paragraph's pitch is its strut's height.
+        for (pitch, tall) in [small, large] {
+            assert!((pitch - tall).abs() < 0.02, "pitch {pitch} and strut {tall} differ");
+        }
+        // The first paragraph's space before is not kept at the top of the box; the second's is.
+        let from = tex.find("% TextBox").unwrap();
+        let body = &tex[from..from + tex[from..].find("\\end{textblock*}").unwrap()];
+        let (s_at, l_at) = (body.find("Small").unwrap(), body.find("Large").unwrap());
+        assert!(!body[..s_at].contains("\\vspace") && body[s_at..l_at].contains("\\vspace"), "{body}");
+    }
+
+    #[test]
     fn master_graphics_backgrounds_and_typefaces_carry_over() {
         let mut s = Session::with_new();
         s.execute("slide.new", &json!({"layout": "titleOnly", "title": "Second"})).unwrap();
@@ -1388,8 +1463,11 @@ mod tests {
         s.execute("animation.add", &json!({"effect": "fadeOut", "class": "exit", "start": "onClick"})).unwrap();
         let tex = beamer(&s.doc().unwrap().doc, "deck").tex;
         // A paragraph a click; the shape that starts with the second paragraph shows with it.
-        let one = tex.find("\\onslide<2->{{\\fontsize{18}{21.6}\\selectfont One").expect("first paragraph on click 1");
-        assert!(tex[one..].contains("\\onslide<3->{{\\fontsize{18}{21.6}\\selectfont Two"));
+        let step = |word: &str| tex.lines().position(|l| l.starts_with("\\onslide<") && l.contains(word)).map(|i| (i, tex.lines().nth(i)));
+        let (one, line) = step("One").expect("first paragraph on click 1");
+        assert!(line.is_some_and(|l| l.starts_with("\\onslide<2->{{\\fontsize{18}")), "{line:?}");
+        let (two, line) = step("Two").expect("second paragraph on click 2");
+        assert!(two > one && line.is_some_and(|l| l.starts_with("\\onslide<3->{{\\fontsize{18}")), "{line:?}");
         assert_eq!(tex.matches("\\onslide<3->{").count(), 2, "with the previous effect: the same step");
         // The exit leaves on the last click, a step that only it names.
         assert!(tex.contains("\\onslide<1-3>{") && tex.contains("\\only<4>{}"));
