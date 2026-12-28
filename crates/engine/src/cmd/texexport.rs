@@ -543,6 +543,16 @@ pub fn beamer(doc: &Presentation, stem: &str) -> TexExport {
         out.files.push((format!("{stem}.bib"), entries.join("\n").into_bytes()));
     }
     tex.push_str("\\setlength{\\parindent}{0pt}\n");
+    // Lists spaced as the slide spaces them: no room of LaTeX's own around or between items (each
+    // list sets the space between its items). Called in the exported text only, so lists written
+    // in the document later keep beamer's spacing.
+    tex.push_str(concat!(
+        "\\makeatletter\n\\newcommand\\dctightlists{%\n",
+        "  \\def\\@listi{\\leftmargin\\leftmargini\\topsep\\z@\\partopsep\\z@\\parsep\\z@\\itemsep\\z@}\\let\\@listI\\@listi%\n",
+        "  \\def\\@listii{\\leftmargin\\leftmarginii\\topsep\\z@\\partopsep\\z@\\parsep\\z@\\itemsep\\z@}%\n",
+        "  \\def\\@listiii{\\leftmargin\\leftmarginiii\\topsep\\z@\\partopsep\\z@\\parsep\\z@\\itemsep\\z@}}\n",
+        "\\makeatother\n"
+    ));
     tex.push_str(&blocks_preamble(&out.blocks, out.block_title_size));
     if doc.slides.iter().any(|sl| !deckcraft_model::footnote::of_slide(sl).is_empty()) {
         let size = deckcraft_model::footnote::SIZE;
@@ -1079,6 +1089,7 @@ fn text_tex(w: &Writer, ctx: &Ctx, shape: &Shape, body: &TextBody, lines: Option
     // The first paragraph's space before and the last one's space after count only where the
     // body says so, as on the slide.
     let ends = resolve::body(ctx, shape).space_first_last == Some(true);
+    let mut tight = false;
     for (i, p) in body.paragraphs.iter().enumerate() {
         let props = resolve::para(ctx, shape, p);
         let metrics = lines.and_then(|l| l.get(i).copied().flatten());
@@ -1137,6 +1148,10 @@ fn text_tex(w: &Writer, ctx: &Ctx, shape: &Shape, body: &TextBody, lines: Option
             if before > 0.05 && !open.is_empty() {
                 let _ = writeln!(out, "\\vspace{{{}}}", bp(before));
             }
+            if lines.is_some() && !tight {
+                out.push_str("\\dctightlists\n");
+                tight = true;
+            }
             let _ = writeln!(out, "\\begin{{{env}}}");
             if between > 0.05 {
                 let _ = writeln!(out, "\\setlength{{\\itemsep}}{{{}}}", bp(between));
@@ -1172,7 +1187,8 @@ fn text_tex(w: &Writer, ctx: &Ctx, shape: &Shape, body: &TextBody, lines: Option
             };
             let item = item_spec.map_or_else(|| format!("\\item{label} "), |s| format!("\\item{}{label} ", spec(&s)));
             let (o, c) = wrap(if only { steps.as_deref() } else { None }, only, alert.as_deref());
-            let _ = writeln!(out, "{item}{o}{{{sized}{strut}{text}{strut}}}{}", c.trim_end());
+            // (The item ends inside its size, so its lines keep their pitch.)
+            let _ = writeln!(out, "{item}{o}{{{sized}{strut}{text}{strut}\\par}}{}", c.trim_end());
         } else {
             let (o, c) = wrap(steps.as_deref(), only, alert.as_deref());
             let _ = writeln!(out, "{o}{{{align}{sized}{strut}{text}{strut}\\par}}{}", c.trim_end());
@@ -1364,6 +1380,26 @@ mod tests {
         let body = &tex[from..from + tex[from..].find("\\end{textblock*}").unwrap()];
         let (s_at, l_at) = (body.find("Small").unwrap(), body.find("Large").unwrap());
         assert!(!body[..s_at].contains("\\vspace") && body[s_at..l_at].contains("\\vspace"), "{body}");
+    }
+
+    #[test]
+    fn exported_lists_take_the_slides_spacing_and_lists_written_later_keep_beamers() {
+        let mut s = Session::with_new();
+        s.execute("slide.new", &json!({"layout": "titleAndContent", "title": "T", "body": "One\nTwo"})).unwrap();
+        let tex = beamer(&s.doc().unwrap().doc, "deck").tex;
+        let (head, body) = tex.split_once("\\begin{document}").unwrap();
+        assert!(head.contains("\\newcommand\\dctightlists"));
+        // Each list in the exported text is tightened inside its own text block, before it opens.
+        let blocks: Vec<&str> = body.split("\\begin{textblock*}").skip(1).map(|b| b.split("\\end{textblock*}").next().unwrap()).collect();
+        let listed: Vec<&&str> = blocks.iter().filter(|b| b.contains("\\begin{itemize}")).collect();
+        assert!(!listed.is_empty());
+        for b in &listed {
+            let (tight, list) = (b.find("\\dctightlists").expect("tightened"), b.find("\\begin{itemize}").unwrap());
+            assert!(tight < list, "{b}");
+        }
+        // Never outside a text block, where it would reach lists the author adds.
+        let calls = body.matches("\\dctightlists").count();
+        assert_eq!(calls, blocks.iter().map(|b| b.matches("\\dctightlists").count()).sum::<usize>());
     }
 
     #[test]
