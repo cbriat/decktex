@@ -173,6 +173,17 @@ enum FontBytes {
     Owned(Arc<[u8]>),
 }
 
+/// A font file holding one face of a family ([`FontDb::face_files`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct FaceFile {
+    pub path: std::path::PathBuf,
+    /// The face's number in its file (0 in a single font).
+    pub index: u32,
+    /// 400 regular, 700 bold.
+    pub weight: f32,
+    pub italic: bool,
+}
+
 /// One loaded font face.
 pub struct FontFace {
     id: u32,
@@ -1574,6 +1585,17 @@ impl FontDb {
         false
     }
 
+    /// The font files that hold the faces of the family `family` names, as installed or found in
+    /// the folders DeckCraft reads (an Office app's own fonts among them): for documents that
+    /// point other programs at the same files. Faces added as bytes have no file and are left out.
+    pub fn face_files(&self, family: &str) -> Vec<FaceFile> {
+        self.catalog
+            .styles(family)
+            .into_iter()
+            .filter_map(|f| f.path.map(|path| FaceFile { path, index: f.index, weight: f.weight, italic: f.italic }))
+            .collect()
+    }
+
     /// Glyph outline in font units, y-down (flipped), cached per (face, glyph).
     pub fn outline(&self, face: &FontFace, gid: u32) -> Arc<BezPath> {
         let key = (face.id, gid);
@@ -1692,6 +1714,22 @@ mod font_dir_tests {
         assert_eq!(db.add_font(bytes.to_vec()), 0);
         assert_eq!(catalog.faces().len(), before);
         assert_eq!(db.face(&info.family, &info.style).id(), face.id());
+    }
+
+    #[test]
+    fn a_familys_files_are_those_its_faces_were_found_in_and_added_bytes_have_none() {
+        let dir = std::env::temp_dir().join(format!("deckcraft-fonts-files-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("regular.ttf");
+        std::fs::write(&file, include_bytes!("../tests/fixtures/legacy-regular.ttf")).unwrap();
+        let db = FontDb::with_font_dirs(vec![dir.clone()]);
+        db.load_system_fonts();
+        let files = db.face_files("DeckCraft Legacy");
+        assert!(!files.is_empty() && files.iter().all(|f| f.path == file && !f.italic), "{files:?}");
+        assert!(db.add_font(include_bytes!("../tests/fixtures/legacy-semibold.ttf").to_vec()) > 0);
+        assert!(db.face_files("DeckCraft Legacy Semibold").is_empty());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

@@ -364,17 +364,25 @@ fn is_latin_modern(family: &str) -> bool {
 /// `\dcfontA`… for the other families runs use. Each family, or else one of the stand-ins
 /// DeckCraft draws it with, is used only if it is installed; pdfLaTeX keeps Latin Modern.
 fn fonts_preamble(body: &str, others: &[String]) -> String {
-    // `\IfFontExistsTF` tries each name in turn; `last` runs when none is installed.
+    // Each step tries a typeface in turn: by name (`\IfFontExistsTF`), or from the files DeckCraft
+    // draws the family with where TeX may not look (an Office app's own fonts); `last` runs when
+    // none is there. `set` takes fontspec's font argument: `{Name}` or `{File.ttf}[Path=…]`.
     let chain = |family: &str, set: &dyn Fn(&str) -> String, last: &str| {
-        let mut names = vec![family.to_owned()];
-        names.extend(deckcraft_fonts::substitutes(family).iter().filter(|s| !s.eq_ignore_ascii_case(family)).map(|s| (*s).to_owned()));
-        // One name a line: `\IfFontExistsTF{A}{…}{%` ⏎ `\IfFontExistsTF{B}{…}{%` ⏎ `last}}`.
+        let mut steps = vec![(format!("\\IfFontExistsTF{{{family}}}"), format!("{{{family}}}"))];
+        steps.extend(family_files(family));
+        steps.extend(
+            deckcraft_fonts::substitutes(family)
+                .iter()
+                .filter(|s| !s.eq_ignore_ascii_case(family))
+                .map(|s| (format!("\\IfFontExistsTF{{{s}}}"), format!("{{{s}}}"))),
+        );
+        // One step a line: `\IfFontExistsTF{A}{…}{%` ⏎ `\IfFontExistsTF{B}{…}{%` ⏎ `last}}`.
         let mut out = String::new();
-        for name in &names {
-            let _ = writeln!(out, "\\IfFontExistsTF{{{name}}}{{{}}}{{%", set(name));
+        for (test, font) in &steps {
+            let _ = writeln!(out, "{test}{{{}}}{{%", set(font));
         }
         out.push_str(last);
-        out.push_str(&"}".repeat(names.len()));
+        out.push_str(&"}".repeat(steps.len()));
         out
     };
     let mut tex = String::new();
@@ -382,11 +390,11 @@ fn fonts_preamble(body: &str, others: &[String]) -> String {
     tex.push_str("% not installed gives way to the next one named, then to Latin Modern.\n");
     tex.push_str("\\usepackage{iftex}\n\\iftutex\n\\usepackage{fontspec}\n");
     if !is_latin_modern(body) {
-        let _ = writeln!(tex, "{}", chain(body, &|n| format!("\\setmainfont{{{n}}}\\setsansfont{{{n}}}"), ""));
+        let _ = writeln!(tex, "{}", chain(body, &|n| format!("\\setmainfont{n}\\setsansfont{n}"), ""));
     }
     for (i, f) in others.iter().enumerate() {
         let m = format!("\\dcfont{}", letters(i));
-        let _ = writeln!(tex, "{}", chain(f, &|n| format!("\\newfontfamily{m}{{{n}}}"), &format!("\\newcommand{m}{{}}")));
+        let _ = writeln!(tex, "{}", chain(f, &|n| format!("\\newfontfamily{m}{n}"), &format!("\\newcommand{m}{{}}")));
     }
     if !others.is_empty() {
         tex.push_str("\\else\n");
@@ -396,6 +404,44 @@ fn fonts_preamble(body: &str, others: &[String]) -> String {
     }
     tex.push_str("\\fi\n");
     tex
+}
+
+/// A step for [`fonts_preamble`] that loads `family` from the files DeckCraft draws it with: the
+/// test (`\IfFileExists` on its regular face) and fontspec's font argument, with the bold, italic
+/// and bold italic faces kept in the same folder. `None` when the family has no file DeckCraft
+/// knows, or its path has characters TeX reads as commands.
+fn family_files(family: &str) -> Option<(String, String)> {
+    let files = deckcraft_fonts::FontDb::global().face_files(family);
+    let pick = |italic: bool, weight: f64, bold: bool| {
+        files
+            .iter()
+            .filter(|f| f.italic == italic && (f64::from(f.weight) >= 600.0) == bold)
+            .min_by(|a, b| (f64::from(a.weight) - weight).abs().total_cmp(&(f64::from(b.weight) - weight).abs()))
+    };
+    let regular = pick(false, 400.0, false)?;
+    let dir = regular.path.parent()?;
+    let plain = |p: &std::path::Path| p.to_str().filter(|t| !t.chars().any(|c| "#%&{}\\^$~_".contains(c))).map(str::to_owned);
+    let (dir_text, file) = (plain(dir)?, plain(std::path::Path::new(regular.path.file_name()?))?);
+    let mut options = vec![format!("Path={{{dir_text}/}}")];
+    if regular.index > 0 {
+        options.push(format!("FontIndex={}", regular.index));
+    }
+    let mut bold = false;
+    for (key, face) in [("BoldFont", pick(false, 700.0, true)), ("ItalicFont", pick(true, 400.0, false)), ("BoldItalicFont", pick(true, 700.0, true))]
+    {
+        // (A face in another folder or inside a collection stays out: fontspec takes one path.)
+        if let Some(f) = face.filter(|f| f.index == 0 && f.path.parent() == Some(dir))
+            && let Some(name) = f.path.file_name().and_then(|n| plain(std::path::Path::new(n)))
+        {
+            bold |= key == "BoldFont";
+            options.push(format!("{key}={{{name}}}"));
+        }
+    }
+    // Without a bold face DeckCraft draws bold with a heavier stroke; so does fontspec.
+    if !bold {
+        options.push("AutoFakeBold=2".to_owned());
+    }
+    Some((format!("\\IfFileExists{{{}}}", plain(&regular.path)?), format!("{{{file}}}[{}]", options.join(","))))
 }
 
 /// Steps as an overlay specification: `2-`, `1-3`, `1,3-`.
@@ -991,10 +1037,12 @@ fn table_tex(out: &Writer, ctx: &Ctx, shape: &Shape, t: &deckcraft_model::table:
 /// diamond or triangle, filled or outlined) about as large as the character `bullet` shows at
 /// `bullet_size` pt beside `size` pt text, in `colour`; dashes and arrows as text, any other
 /// character as itself.
-fn marker_tex(bullet: &str, size: f64, bullet_size: f64, colour: Option<deckcraft_model::Rgba>) -> String {
-    // The shape's side, and its bottom: centred a third of the text size above the baseline.
-    let s = (bullet_size * 0.42).max(1.0);
-    let r = (size * 0.3 - s / 2.0).max(0.0);
+fn marker_tex(bullet: &str, size: f64, bullet_size: f64, colour: Option<deckcraft_model::Rgba>, ink: Option<deckcraft_geom::Rect>) -> String {
+    // The shape's left edge, width, height and bottom above the baseline: the marker glyph's ink
+    // where the slide's font is known, else a square centred a third of the text size up.
+    let side = (bullet_size * 0.42).max(1.0);
+    let (x, w, h, r) = ink.map_or((0.0, side, side, (size * 0.3 - side / 2.0).max(0.0)), |i| (i.x0, i.width(), i.height(), -i.y1));
+    let s = w.min(h);
     let n = |v: f64| bp(v);
     let fill = colour.map_or_else(String::new, |c| format!("[fill={{rgb,255:red,{};green,{};blue,{}}}]", c.r, c.g, c.b));
     let draw = colour.map_or_else(
@@ -1002,40 +1050,46 @@ fn marker_tex(bullet: &str, size: f64, bullet_size: f64, colour: Option<deckcraf
         |c| format!("[draw={{rgb,255:red,{};green,{};blue,{}}},line width={}]", c.r, c.g, c.b, n(s * 0.12)),
     );
     let shape = match bullet {
-        "■" | "▪" | "◼" | "◾" => Some(format!("\\fill{fill} (0,{}) rectangle ({},{});", n(r), n(s), n(r + s))),
-        "□" | "▫" | "◻" | "◽" => Some(format!("\\draw{draw} (0,{}) rectangle ({},{});", n(r), n(s), n(r + s))),
-        "•" | "●" | "⚫" => Some(format!("\\fill{fill} ({},{}) circle ({});", n(s / 2.0), n(r + s / 2.0), n(s / 2.0))),
-        "○" | "◦" | "⚪" => Some(format!("\\draw{draw} ({},{}) circle ({});", n(s / 2.0), n(r + s / 2.0), n(s * 0.44))),
+        "■" | "▪" | "◼" | "◾" => Some(format!("\\fill{fill} ({},{}) rectangle ({},{});", n(x), n(r), n(x + w), n(r + h))),
+        "□" | "▫" | "◻" | "◽" => {
+            Some(format!("\\draw{draw} ({},{}) rectangle ({},{});", n(x + s * 0.06), n(r + s * 0.06), n(x + w - s * 0.06), n(r + h - s * 0.06)))
+        }
+        "•" | "●" | "⚫" => Some(format!("\\fill{fill} ({},{}) circle ({});", n(x + w / 2.0), n(r + h / 2.0), n(s / 2.0))),
+        "○" | "◦" | "⚪" => Some(format!("\\draw{draw} ({},{}) circle ({});", n(x + w / 2.0), n(r + h / 2.0), n(s * 0.44))),
         "◆" | "♦" => Some(format!(
             "\\fill{fill} ({},{}) -- ({},{}) -- ({},{}) -- ({},{}) -- cycle;",
-            n(s / 2.0),
+            n(x + w / 2.0),
             n(r),
-            n(s),
-            n(r + s / 2.0),
-            n(s / 2.0),
-            n(r + s),
-            n(0.0),
-            n(r + s / 2.0)
+            n(x + w),
+            n(r + h / 2.0),
+            n(x + w / 2.0),
+            n(r + h),
+            n(x),
+            n(r + h / 2.0)
         )),
         "◇" => Some(format!(
             "\\draw{draw} ({},{}) -- ({},{}) -- ({},{}) -- ({},{}) -- cycle;",
-            n(s / 2.0),
+            n(x + w / 2.0),
             n(r),
-            n(s),
-            n(r + s / 2.0),
-            n(s / 2.0),
-            n(r + s),
-            n(0.0),
-            n(r + s / 2.0)
+            n(x + w),
+            n(r + h / 2.0),
+            n(x + w / 2.0),
+            n(r + h),
+            n(x),
+            n(r + h / 2.0)
         )),
         "►" | "▶" | "➢" | "‣" | "➤" | "▸" => {
-            Some(format!("\\fill{fill} (0,{}) -- ({},{}) -- (0,{}) -- cycle;", n(r), n(s), n(r + s / 2.0), n(r + s)))
+            Some(format!("\\fill{fill} ({},{}) -- ({},{}) -- ({},{}) -- cycle;", n(x), n(r), n(x + w), n(r + h / 2.0), n(x), n(r + h)))
         }
-        "✓" | "✔" => Some(format!("\\draw{draw} (0,{}) -- ({},{}) -- ({},{});", n(r + s * 0.5), n(s * 0.38), n(r + s * 0.1), n(s), n(r + s))),
+        "✓" | "✔" => {
+            Some(format!("\\draw{draw} ({},{}) -- ({},{}) -- ({},{});", n(x), n(r + h * 0.5), n(x + w * 0.38), n(r + h * 0.1), n(x + w), n(r + h)))
+        }
         _ => None,
     };
     let text = |t: &str| colour.map_or_else(|| t.to_owned(), |c| format!("\\textcolor[RGB]{{{},{},{}}}{{{t}}}", c.r, c.g, c.b));
     match (shape, bullet) {
+        // (From the marker's origin, so its side bearing stays.)
+        (Some(path), _) if ink.is_some() => format!("\\tikz[baseline=0pt]{{\\path (0,0);{path}}}"),
         (Some(path), _) => format!("\\tikz[baseline=0pt]{{{path}}}"),
         (None, "–" | "—" | "-") => text("\\textendash"),
         (None, "→" | "⇒" | "➔" | "➜") => text(if bullet == "⇒" { "$\\Rightarrow$" } else { "$\\rightarrow$" }),
@@ -1052,27 +1106,58 @@ fn list_of(bullet: &Option<Bullet>) -> Option<&'static str> {
 }
 
 /// A text body: its paragraphs with their lists, sizes, alignment and overlays.
-/// Each paragraph's lines as DeckCraft lays them out in a `w`×`h` shape: the first line's height
-/// above its baseline, the last line's depth under it, and the pitch from line to line.
-fn line_metrics(ctx: &Ctx, shape: &Shape, body: &TextBody, (w, h): (f64, f64)) -> Vec<Option<(f64, f64, f64)>> {
+/// A paragraph's lines as DeckCraft lays them out: the first line's height above its baseline,
+/// the last line's depth under it, the pitch from line to line, and its marker's ink (from the
+/// marker's origin on the baseline, y down), as the slide's font draws it.
+#[derive(Clone, Copy, Debug)]
+struct Lines {
+    up: f64,
+    down: f64,
+    pitch: f64,
+    marker: Option<deckcraft_geom::Rect>,
+}
+
+/// Each paragraph's [`Lines`] in a `w`×`h` shape.
+fn line_metrics(ctx: &Ctx, shape: &Shape, body: &TextBody, (w, h): (f64, f64)) -> Vec<Option<Lines>> {
     let rect = deckcraft_render::shape_geometry(shape, w, h).text_rect;
     let opts = deckcraft_text::Opts { rect, fields: &deckcraft_text::NoFields, prompt_color: None, no_shrink: false };
     let l = deckcraft_text::layout(ctx, shape, body, &opts);
     l.para_lines
         .iter()
-        .map(|&(first, n)| {
+        .enumerate()
+        .map(|(pi, &(first, n))| {
             let (a, z) = (l.lines.get(first)?, l.lines.get(first + n.max(1) - 1)?);
             let (up, down, pitch) = (a.baseline - a.top, z.bottom - z.baseline, a.bottom - a.top);
-            (up.is_finite() && down.is_finite() && pitch > 0.0).then_some((up.max(0.0), down.max(0.0), pitch))
+            let marker = l.runs.iter().find(|r| r.para == pi && r.cells.is_empty() && !r.glyphs.is_empty()).and_then(marker_ink);
+            (up.is_finite() && down.is_finite() && pitch > 0.0).then_some(Lines { up: up.max(0.0), down: down.max(0.0), pitch, marker })
         })
         .collect()
+}
+
+/// The ink of a marker's glyphs, from its origin on the baseline (y down).
+fn marker_ink(run: &deckcraft_text::GlyphRun) -> Option<deckcraft_geom::Rect> {
+    use deckcraft_geom::KurboShape as _;
+    let db = deckcraft_fonts::FontDb::global();
+    let k = run.size / run.face.upem.max(1.0);
+    let &(_, ox, oy) = run.glyphs.first()?;
+    let mut ink: Option<deckcraft_geom::Rect> = None;
+    for &(gid, x, y) in &run.glyphs {
+        let path = db.outline(&run.face, gid);
+        if path.elements().is_empty() {
+            continue;
+        }
+        let b = path.bounding_box();
+        let r = deckcraft_geom::Rect::new(b.x0 * k + x - ox, b.y0 * k + y - oy, b.x1 * k + x - ox, b.y1 * k + y - oy);
+        ink = Some(ink.map_or(r, |i| i.union(r)));
+    }
+    ink.filter(|r| r.width() > 0.1 && r.height() > 0.1 && r.x0.is_finite() && r.y0.is_finite())
 }
 
 /// A body's paragraphs. With `lines` (from [`line_metrics`]) each paragraph's lines stand as
 /// DeckCraft draws them: struts give its first line DeckCraft's height and its last line its
 /// depth, and its lines DeckCraft's pitch, so text set at a box's top or bottom lands where it
 /// does on the slide rather than at its letters' own height.
-fn text_tex(w: &Writer, ctx: &Ctx, shape: &Shape, body: &TextBody, lines: Option<&[Option<(f64, f64, f64)>]>) -> String {
+fn text_tex(w: &Writer, ctx: &Ctx, shape: &Shape, body: &TextBody, lines: Option<&[Option<Lines>]>) -> String {
     if let Some(current) = w.toc
         && super::outline::is_list(shape)
     {
@@ -1084,7 +1169,8 @@ fn text_tex(w: &Writer, ctx: &Ctx, shape: &Shape, body: &TextBody, lines: Option
         out.push_str("\\lineskip=0pt\\lineskiplimit=0pt\n");
     }
     // The lists open around the current paragraph: (environment, level).
-    let mut open: Vec<(&'static str, u8)> = Vec::new();
+    // (With the left margin of its items, and how far their markers hang in front of them.)
+    let mut open: Vec<(&'static str, u8, f64, Option<f64>)> = Vec::new();
     let last = body.paragraphs.len().saturating_sub(1);
     // The first paragraph's space before and the last one's space after count only where the
     // body says so, as on the slide.
@@ -1097,7 +1183,7 @@ fn text_tex(w: &Writer, ctx: &Ctx, shape: &Shape, body: &TextBody, lines: Option
         let blank = p.runs.iter().all(|r| r.content().trim().is_empty());
         let list = if blank { None } else { list_of(&props.bullet) };
         // Close lists deeper than this paragraph, or of another kind at its level.
-        while let Some(&(env, level)) = open.last() {
+        while let Some(&(env, level, ..)) = open.last() {
             if level > p.level || (level == p.level && Some(env) != list) || list.is_none() {
                 let _ = writeln!(out, "\\end{{{env}}}");
                 open.pop();
@@ -1127,9 +1213,9 @@ fn text_tex(w: &Writer, ctx: &Ctx, shape: &Shape, body: &TextBody, lines: Option
         };
         let size = size * scale;
         let text = runs_tex(w, ctx, shape, p, size, scale);
-        let pitch = metrics.map_or(size * 1.2, |(_, _, pitch)| pitch);
+        let pitch = metrics.map_or(size * 1.2, |m| m.pitch);
         let sized = format!("\\fontsize{{{}}}{{{}}}\\selectfont ", round(size), round(pitch));
-        let strut = metrics.map_or_else(String::new, |(up, down, _)| format!("\\rule[-{}]{{0pt}}{{{}}}", bp(down), bp(up + down)));
+        let strut = metrics.map_or_else(String::new, |m| format!("\\rule[-{}]{{0pt}}{{{}}}", bp(m.down), bp(m.up + m.down)));
         // PowerPoint's spacing around paragraphs: points, or a share of a line.
         let line = size * 1.2;
         let space = |sp: &Option<deckcraft_model::text::Spacing>| match sp {
@@ -1142,7 +1228,7 @@ fn text_tex(w: &Writer, ctx: &Ctx, shape: &Shape, body: &TextBody, lines: Option
         let after = if i == last && !ends { 0.0 } else { space(&props.space_after) };
         // A list opens here; the space before its items, between them.
         if let Some(env) = list
-            && open.last().is_none_or(|&(_, level)| level < p.level)
+            && open.last().is_none_or(|&(_, level, ..)| level < p.level)
         {
             // (A list inside another starts after the space its first item has before it.)
             if before > 0.05 && !open.is_empty() {
@@ -1152,11 +1238,25 @@ fn text_tex(w: &Writer, ctx: &Ctx, shape: &Shape, body: &TextBody, lines: Option
                 out.push_str("\\dctightlists\n");
                 tight = true;
             }
+            // Items indented as on the slide: their text at the paragraph's margin (from the
+            // enclosing list's), a marker where the slide draws it, hanging in front.
+            let margin = props.margin_left.unwrap_or(0.0).max(0.0);
+            let depth = open.len() + 1;
+            let roman = ["i", "ii", "iii", "iv", "v", "vi"].get(depth - 1);
+            if let (Some(_), Some(r)) = (lines, roman) {
+                let parent = open.last().map_or(0.0, |o| o.2);
+                let _ = writeln!(out, "\\setlength{{\\leftmargin{r}}}{{{}}}", bp((margin - parent).max(0.0)));
+            }
             let _ = writeln!(out, "\\begin{{{env}}}");
             if between > 0.05 {
                 let _ = writeln!(out, "\\setlength{{\\itemsep}}{{{}}}", bp(between));
             }
-            open.push((env, p.level));
+            let hang = margin - (margin + props.indent.unwrap_or(0.0)).max(0.0);
+            let hang = (lines.is_some() && roman.is_some() && env == "itemize" && hang > 0.5).then_some(hang);
+            if let Some(h) = hang {
+                let _ = writeln!(out, "\\setlength{{\\labelwidth}}{{{}}}\\setlength{{\\labelsep}}{{0pt}}", bp(h));
+            }
+            open.push((env, p.level, margin, hang));
         }
         if before > 0.05 && list.is_none() {
             let _ = writeln!(out, "\\vspace{{{}}}", bp(before));
@@ -1181,7 +1281,12 @@ fn text_tex(w: &Writer, ctx: &Ctx, shape: &Shape, body: &TextBody, lines: Option
                     let colour = props.bullet_color.as_ref().map(|c| ctx.color(c, None));
                     let side = props.bullet_size_points.unwrap_or(size * props.bullet_size.unwrap_or(1.0));
                     // (In braces: TikZ's own brackets would end `\\item[…]`.)
-                    format!("[{{{}}}]", marker_tex(char, size, side, colour))
+                    let marker = marker_tex(char, size, side, colour, metrics.and_then(|m| m.marker));
+                    match open.last().and_then(|o| o.3) {
+                        // (Set from its start, in a box as wide as the hang.)
+                        Some(h) => format!("[{{\\makebox[{}][l]{{{marker}}}}}]", bp(h)),
+                        None => format!("[{{{marker}}}]"),
+                    }
                 }
                 _ => String::new(),
             };
@@ -1197,7 +1302,7 @@ fn text_tex(w: &Writer, ctx: &Ctx, shape: &Shape, body: &TextBody, lines: Option
             }
         }
     }
-    while let Some((env, _)) = open.pop() {
+    while let Some((env, ..)) = open.pop() {
         let _ = writeln!(out, "\\end{{{env}}}");
     }
     out
@@ -1315,7 +1420,7 @@ fn field_tex(doc: &Presentation, kind: &str) -> Option<String> {
 mod tests {
     use serde_json::json;
 
-    use super::{beamer, escape};
+    use super::{beamer, escape, marker_tex};
     use crate::Session;
 
     #[test]
@@ -1380,6 +1485,48 @@ mod tests {
         let body = &tex[from..from + tex[from..].find("\\end{textblock*}").unwrap()];
         let (s_at, l_at) = (body.find("Small").unwrap(), body.find("Large").unwrap());
         assert!(!body[..s_at].contains("\\vspace") && body[s_at..l_at].contains("\\vspace"), "{body}");
+    }
+
+    #[test]
+    fn list_items_are_indented_as_on_the_slide_with_their_markers_hanging_in_front() {
+        let mut s = Session::with_new();
+        s.execute("insert.textBox", &json!({"rect": [40, 60, 600, 300]})).unwrap();
+        s.execute("text.insert", &json!({"text": "Outer\nInner"})).unwrap();
+        s.execute("text.select", &json!({"anchor": [0, 0], "caret": [1, 5]})).unwrap();
+        s.execute("format.bullets", &json!({"char": "■"})).unwrap();
+        s.execute("text.select", &json!({"anchor": [0, 0], "caret": [0, 5]})).unwrap();
+        s.execute("format.paragraph", &json!({"indentLeft": 30, "indentFirst": -20})).unwrap();
+        s.execute("text.select", &json!({"anchor": [1, 0], "caret": [1, 5]})).unwrap();
+        s.execute("format.indent", &json!({})).unwrap();
+        s.execute("format.paragraph", &json!({"indentLeft": 75, "indentFirst": -25})).unwrap();
+        let tex = beamer(&s.doc().unwrap().doc, "deck").tex;
+        let length = |key: &str| -> f64 {
+            let at = tex.find(&format!("\\setlength{{{key}}}{{")).map(|i| i + key.len() + 13).expect(key);
+            tex[at..].split("bp").next().unwrap().parse().unwrap()
+        };
+        // The inner list's margin is measured from the outer one's text.
+        assert!((length("\\leftmargini") - 30.0).abs() < 0.01 && (length("\\leftmarginii") - 45.0).abs() < 0.01);
+        // Each marker sits in a box as wide as its paragraph's hang, set from the box's left.
+        let boxes: Vec<f64> = tex.split("\\makebox[").skip(1).map(|t| t.split("bp").next().unwrap().parse().unwrap()).collect();
+        assert_eq!(boxes.len(), 2, "{tex}");
+        assert!((boxes[0] - 20.0).abs() < 0.01 && (boxes[1] - 25.0).abs() < 0.01, "{boxes:?}");
+    }
+
+    #[test]
+    fn a_marker_covers_the_ink_its_glyph_has_on_the_slide() {
+        // A square's ink 2pt right of its origin, from 9pt to 3pt above the baseline (y down).
+        let ink = deckcraft_geom::Rect::new(2.0, -9.0, 8.0, -3.0);
+        let tex = marker_tex("■", 20.0, 20.0, None, Some(ink));
+        let nums: Vec<f64> = tex
+            .split("\\fill")
+            .nth(1)
+            .unwrap()
+            .split(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-'))
+            .filter_map(|t| t.parse().ok())
+            .collect();
+        // TikZ's y points up: the square spans x 2…8 and y 3…9.
+        assert_eq!(nums, vec![2.0, 3.0, 8.0, 9.0], "{tex}");
+        assert!(tex.contains("\\path (0,0);"), "drawn from the glyph's origin: {tex}");
     }
 
     #[test]

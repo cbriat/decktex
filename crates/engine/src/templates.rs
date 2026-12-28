@@ -540,7 +540,8 @@ mod tests {
         // LaTeX: the band behind the slides; square markers drawn, not left to a font without them.
         let tex = crate::cmd::texexport::beamer(doc, "deck").tex;
         assert!(tex.contains("% Band (drawing)"));
-        assert!(tex.contains("\\item[{\\tikz") && !tex.contains("\\item[■]"), "markers drawn");
+        let items: Vec<&str> = tex.lines().filter(|l| l.starts_with("\\item[")).collect();
+        assert!(!items.is_empty() && items.iter().all(|l| l.contains("\\tikz")) && !tex.contains("\\item[■]"), "markers drawn");
         assert!(tex.contains("\\setlength{\\itemsep}"), "the space between items kept");
     }
     #[test]
