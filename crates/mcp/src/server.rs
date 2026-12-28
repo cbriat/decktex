@@ -163,10 +163,9 @@ impl Server {
                     "capabilities": {"tools": {}, "resources": {}},
                     "serverInfo": {"name": "deckcraft", "title": "DeckTeX", "version": env!("CARGO_PKG_VERSION"), "websiteUrl": deckcraft_engine::links::APP_PAGE},
                     "instructions": format!(
-                        "{INSTRUCTIONS} Backend: {}. Source: {} (DeckTeX, based on DeckCraft by the ArtCraft team: {}). The `app.links` command returns these links.",
+                        "{INSTRUCTIONS} Backend: {}. Source: {} (DeckTeX). The `app.links` command returns these links.",
                         self.backend.describe(),
-                        deckcraft_engine::links::GITHUB,
-                        deckcraft_engine::links::UPSTREAM
+                        deckcraft_engine::links::GITHUB
                     ),
                 }))
             }

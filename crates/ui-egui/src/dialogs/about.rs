@@ -9,29 +9,25 @@ use crate::SlideApp;
 fn about_info(show_community: bool) -> AboutInfo {
     let info = AboutInfo::new(
         crate::flavor::app_name(),
-        format!(
-            "{}\n{}",
-            tl!("Slides with LaTeX inside, in pure Rust. Based on DeckCraft by the ArtCraft team."),
-            tl!("An open-source, clean-room project. Not affiliated with Microsoft or with the ArtCraft team.")
-        ),
-        deckcraft_engine::product::version_with_base(&build_version()),
+        format!("{}\n{}", tl!("Slides with LaTeX inside, in pure Rust."), tl!("An open-source, clean-room project. Not affiliated with Microsoft.")),
+        build_version(),
     )
     .mark(AboutImage::svg(crate::flavor::app_name(), include_bytes!("../../../../assets/app-icon/deckcraft-mark.svg")));
     let info = if show_community { info.community(AboutLink::new(tl!("Report an issue or suggest a feature"), links::ISSUES)) } else { info };
-    info.links([AboutLink::new(tl!("Source on GitHub"), links::GITHUB), AboutLink::new(tl!("DeckCraft, which DeckTeX is based on"), links::UPSTREAM)])
-        .built_with(tl!("MIT OR Apache-2.0 · DeckTeX changes © 2026 Corentin Briat · DeckCraft © 2026 ArtCraft Team and the DeckCraft contributors"))
+    info.links([AboutLink::new(tl!("Source on GitHub"), links::GITHUB), AboutLink::new(tl!("Support DeckTeX on Ko-fi"), links::DONATE)])
+        .built_with(tl!("MIT OR Apache-2.0 · DeckTeX © 2026 Corentin Briat · includes DeckCraft © 2026 ArtCraft Team and the DeckCraft contributors"))
 }
 
-/// "Version 0.1.0 (based on DeckCraft X.Y.Z)", DeckCraft's with the build of [`build_version`].
+/// "Version 0.2.0", with the build of [`build_version`].
 pub fn version_line() -> String {
-    format!("Version {}", deckcraft_engine::product::version_with_base(&build_version()))
+    format!("Version {}", build_version())
 }
 
-/// "X.Y.Z" plus, for release builds, the short commit and build date. The version comes from
-/// `[workspace.package] version` (the single source of truth, `cargo xtask version`); the release
-/// workflow sets `DECKCRAFT_BUILD_SHA` / `DECKCRAFT_BUILD_DATE` at build time.
+/// DeckTeX's version ([`deckcraft_engine::product::VERSION`]) plus, for release builds, the short
+/// commit and build date, which the release workflow sets as `DECKCRAFT_BUILD_SHA` /
+/// `DECKCRAFT_BUILD_DATE` at build time.
 fn build_version() -> String {
-    let mut s = crate::flavor::version().to_string();
+    let mut s = deckcraft_engine::product::VERSION.to_string();
     let sha = option_env!("DECKCRAFT_BUILD_SHA").map(|s| s.get(..9).unwrap_or(s)).filter(|s| !s.is_empty());
     let date = option_env!("DECKCRAFT_BUILD_DATE").filter(|s| !s.is_empty());
     match (sha, date) {

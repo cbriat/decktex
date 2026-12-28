@@ -233,16 +233,15 @@ pub(super) fn about(app: &mut SlideApp, ui: &mut Ui, _cx: &mut BodyCx<'_>) {
                 Text::styled(vec![Span::new(tl!("DeckTeX")).strong()]).role(TypeRole::Display).show(ui);
             });
             Text::new(crate::dialogs::version_line()).shade(Shade::Muted).show(ui);
-            Text::new(tl!("Open source under MIT OR Apache-2.0. Based on DeckCraft by the ArtCraft team. Not affiliated with Microsoft."))
-                .shade(Shade::Muted)
-                .show(ui);
-            if task_row(ui, Icon::Help, "Credits", "Credits", "The people and models who built DeckCraft.", true) {
+            Text::new(tl!("Open source under MIT OR Apache-2.0. Not affiliated with Microsoft.")).shade(Shade::Muted).show(ui);
+            if task_row(ui, Icon::Help, "Credits", "Credits", "Who made DeckTeX and the software it builds on.", true) {
                 let _ = app.run("app.about", json!({}));
             }
             if !app.hide_about_community_link {
                 Link::new(tl!("Report an issue or suggest a feature")).url(deckcraft_engine::links::ISSUES).show(ui);
             }
             Link::new(tl!("Source on GitHub")).url(deckcraft_engine::links::GITHUB).show(ui);
+            Link::new(tl!("Support DeckTeX on Ko-fi")).url(deckcraft_engine::links::DONATE).show(ui);
         });
         Stack::new().sizing(Sizing::Content).show(ui, |ui, _| {
             Text::new(tl!("Appearance")).role(TypeRole::Heading).show(ui);

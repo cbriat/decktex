@@ -299,6 +299,10 @@ impl SlideApp {
                 return Ok(json!({"printed": self.print_pdf(p.clone())}));
             }
             "app.about" => self.open_dialog("about", p.clone()),
+            "app.donate" => {
+                self.open_url(deckcraft_engine::links::DONATE);
+                return Ok(json!({"url": deckcraft_engine::links::DONATE}));
+            }
             "app.checkUpdates" => {
                 // Managed installs explain their external update path instead of checking.
                 #[cfg(not(target_arch = "wasm32"))]
@@ -400,8 +404,8 @@ impl SlideApp {
                 self.open_dialog(d, p.clone());
             }
             "app.links" => {
-                use deckcraft_engine::links::{APP_PAGE, GITHUB, ISSUES, UPSTREAM};
-                return Ok(json!({"appPage": APP_PAGE, "github": GITHUB, "issues": ISSUES, "basedOn": UPSTREAM}));
+                use deckcraft_engine::links::{APP_PAGE, DONATE, GITHUB, ISSUES, UPSTREAM};
+                return Ok(json!({"appPage": APP_PAGE, "github": GITHUB, "issues": ISSUES, "basedOn": UPSTREAM, "donate": DONATE}));
             }
             _ => return Err(format!("unknown UI command `{id}`")),
         }

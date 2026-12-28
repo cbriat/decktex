@@ -186,7 +186,8 @@ pub(crate) fn bar() -> MenuBar {
             ],
         ),
         Menu::new(t("Window"), vec![item("view.newWindow", "New Window")]).role(MenuRole::Window),
-        Menu::new(t("Help"), vec![item("app.palette", "Search Commands…")]).role(MenuRole::Help),
+        Menu::new(t("Help"), vec![item("app.palette", "Search Commands…"), sep(), item("app.donate", "Support DeckTeX on Ko-fi")])
+            .role(MenuRole::Help),
         // The items the Mac layout moves to the DeckCraft menu.
         Menu::new(t("DeckTeX"), vec![item("app.about", "About DeckTeX"), item("app.preferences", "Settings…")]).role(MenuRole::App),
     ]);

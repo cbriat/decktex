@@ -9,10 +9,10 @@
 </p>
 
 <p align="center">
-  DeckTeX is based on <a href="https://github.com/storytold/deckcraft">DeckCraft</a> by the ArtCraft team,
-  an open-source presentation editor that opens and saves PowerPoint files. DeckTeX adds TeX-typeset
-  equations in the text, beamer's overlays and a beamer export, and keeps everything DeckCraft does.
-  It is not made, sponsored or endorsed by the ArtCraft team.
+  An open-source presentation editor with TeX at its heart: equations and TikZ figures typeset on the
+  slides, beamer's overlays, citations, blocks and section navigation, and an export to a beamer
+  <code>.tex</code> that typesets as the slides look. It opens and saves PowerPoint files, and opens
+  beamer talks and PDFs.
 </p>
 
 <p align="center">
@@ -21,23 +21,42 @@
   <img alt="Status: early development" src="https://img.shields.io/badge/status-early%20development-f26b1d?style=flat-square">
 </p>
 
-## What DeckTeX adds
+## Download
+
+[DeckTeX releases](https://github.com/cbriat/decktex/releases): macOS (Apple silicon), Linux and
+Windows. The builds are not signed yet; each release says how to open them the first time.
+
+## What DeckTeX does
 
 - **Equations in the text, typeset by TeX.** Type `$…$` in any text box and it becomes an equation
   that sits on the line's baseline, in the text's size; `$$…$$` on its own line is a displayed one.
   Double-click to edit; Cmd+Enter finishes. Equations are set by [retex](https://crates.io/crates/retex),
-  a TeX engine built in, with Latin Modern fonts, and in sans-serif mathematics when the text is
-  sans-serif, as beamer does. Numbered equations take `\label`, and `\ref` and `\eqref` follow them.
-- **An Equation tab** with structures (fractions, scripts, roots, integrals, matrices…) and symbol
-  galleries drawn by TeX, and PowerPoint's own equations read and converted to LaTeX.
-- **Beamer overlays.** `\pause`, steps such as `<2->` or `<1,3>`, one item at a step, `\alert<n>`
-  and `\only` (hidden text that takes no room), typed in the text or set from Slide Show ▸ Overlays.
-  The show plays them step by step, and the PDF export can give a page per step.
+  a TeX engine built in, in sans-serif mathematics when the text is sans-serif, as beamer does.
+  Numbered equations take `\label`, and `\ref` and `\eqref` follow them. An Equation tab offers
+  structures and symbols, and PowerPoint's own equations are read and converted to LaTeX.
+- **LaTeX boxes** for anything LaTeX can set: TikZ and pgfplots figures, commutative diagrams,
+  `\usepackage` included. They look the same on the slides and in the export.
+- **Beamer's tools.**
+  - Overlays: `\pause`, `\only`, `\visible`, `\uncover`, `\onslide`, `\alert` and steps such as
+    `<2->`, typed in the text or set from Slide Show ▸ Overlays; the show plays them step by step.
+  - Citations from your BibTeX files (`\cite`, `\citep`, `\citet`, Insert ▸ Citation) and a
+    reference list slide.
+  - Blocks (block, alert, example, theorem, lemma, definition, proof…), footnotes, and outline
+    slides from the deck's sections.
+  - Section navigation: a section bar, a section list or a progress line on the slide master
+    (Design ▸ Navigation), and the slide count, talk title, speaker or section in footers
+    (Insert ▸ Deck Field).
+- **Starters and themes for talks**: Section Bar, Serif Seminar, Zurich, EECI, Sidebar, Info Footer,
+  Progress Line, Chalkboard.
+- **Opening talks from elsewhere.** A beamer `.tex` talk opens as editable slides. Any PDF (a beamer
+  talk, a deck exported from Keynote, Google Slides or anything else) opens as a slide per page, each
+  shown from the PDF itself, sharp at any zoom; the pages are pictures, so their text cannot be edited.
+  The fonts of your TeX installation (CMU Serif, TeX Gyre, Libertinus…) show on the slides.
 - **Export to beamer.** File ▸ Export ▸ LaTeX writes a `.tex` document and its pictures:
   - one frame a slide, each shape at its place (`textpos`), text with its fonts, sizes, colours,
-    lists and equations;
-  - shapes and connectors as TikZ, charts as pgfplots, tables with their fills and borders, SVG
-    pictures as vector PDF;
+    lists and equations, placed as the slide shows it;
+  - shapes and connectors as TikZ, charts as pgfplots, tables with their fills and borders, SVG,
+    EMF and WMF pictures as vector PDF;
   - the backgrounds and master graphics as one macro a layout, the deck's typefaces with fontspec;
   - overlays and animations (on click, with or after the previous one, paragraph by paragraph,
     exits) as the steps the show plays.
@@ -45,16 +64,14 @@
   It can also be typeset straight to PDF by the built-in TeX engine.
 - **Online videos.** Insert a video from a link through your own installed `yt-dlp`: choose the
   resolution, take an excerpt, and have `ffmpeg` re-encode it smaller, with progress and cancel.
-- **SVG pictures**, drawn sharp at any zoom and kept as SVG in PowerPoint files.
 - **Presenter view on two displays**: the show on the projector, the presenter view on your screen,
   and a button to swap them.
-- **Font weights** as PowerPoint names them ("Helvetica Neue Light"), picked from the font lists.
-- **A native macOS menu bar.**
 
-Everything else comes from DeckCraft: themes and layouts, 150+ shapes, tables, charts, SmartArt,
-pictures, video and audio, transitions and animations, the slide show, PowerPoint files in and out,
-PDF export, and a command for every action that the CLI and AI agents (MCP) can drive. DeckCraft's
-[README](https://github.com/storytold/deckcraft#readme) describes all of it.
+DeckTeX also does everything a presentation editor does: themes and layouts, 150+ shapes, tables,
+charts, diagrams, pictures (SVG included), video and audio, transitions and animations, the slide
+show, PowerPoint files in and out, PDF export, and a command for every action that the CLI and AI
+agents (MCP) can drive. These come from [DeckCraft](https://github.com/storytold/deckcraft), whose
+README describes them in detail.
 
 ## Building from source
 
@@ -93,6 +110,11 @@ git remote add upstream https://github.com/storytold/deckcraft   # once
 git fetch upstream --tags
 git merge v0.22.0                                                # a DeckCraft release
 ```
+
+## Support
+
+DeckTeX is free and open source. If it is useful to you, you can support its development on
+[Ko-fi](https://ko-fi.com/cbriat), also from **Help ▸ Support DeckTeX on Ko-fi** or the About window.
 
 ## License and credits
 

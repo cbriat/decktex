@@ -96,7 +96,7 @@ fn main() -> ExitCode {
             },
         },
         Some("--version" | "-V" | "version") => {
-            outln!("deckcraft-cli {}", deckcraft_engine::product::version_with_base(env!("CARGO_PKG_VERSION")));
+            outln!("deckcraft-cli {}", deckcraft_engine::product::VERSION);
             ExitCode::SUCCESS
         }
         Some("info") => report(info(rest)),
@@ -122,8 +122,8 @@ fn main() -> ExitCode {
         Some("app") => report(app(rest)),
         Some("mcp") => report(mcp(rest)),
         Some("links") => {
-            use deckcraft_engine::links::{GITHUB, ISSUES, UPSTREAM};
-            outln!("GitHub    {GITHUB}\nIssues    {ISSUES}\nBased on  DeckCraft by the ArtCraft team, {UPSTREAM}");
+            use deckcraft_engine::links::{DONATE, GITHUB, ISSUES};
+            outln!("GitHub    {GITHUB}\nIssues    {ISSUES}\nKo-fi     {DONATE}");
             ExitCode::SUCCESS
         }
         Some(other) => unknown(other),
@@ -147,7 +147,7 @@ fn unknown(sub: &str) -> ExitCode {
 
 fn usage() -> ExitCode {
     eprintln!("{}", help::overview());
-    eprintln!("\nDeckTeX: {}  ·  based on DeckCraft by the ArtCraft team: {}", deckcraft_engine::links::GITHUB, deckcraft_engine::links::UPSTREAM);
+    eprintln!("\nDeckTeX: {}", deckcraft_engine::links::GITHUB);
     ExitCode::FAILURE
 }
 

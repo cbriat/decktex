@@ -355,7 +355,7 @@ fn main() -> eframe::Result {
             return Ok(());
         }
         Startup::Version => {
-            println!("{} {}", deckcraft_engine::product::NAME, deckcraft_engine::product::version_with_base(env!("CARGO_PKG_VERSION")));
+            println!("{} {}", deckcraft_engine::product::NAME, deckcraft_engine::product::VERSION);
             return Ok(());
         }
         Startup::Run { control, files, sample, show } => (control, files, sample, show),

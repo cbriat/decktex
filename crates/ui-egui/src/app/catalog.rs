@@ -66,6 +66,7 @@ pub static UI_COMMANDS: &[UiCommand] = &[
         params: "{layout?, perPage?, slides?, includeHidden?, frame?, steps?: bool (a page per click step), paper?: letter|a4|legal|a3, orientation?: portrait|landscape}",
     },
     UiCommand { id: "app.about", label: "About DeckTeX", params: "{}" },
+    UiCommand { id: "app.donate", label: "Support DeckTeX on Ko-fi", params: "{} → {url} (opens the page in the browser)" },
     UiCommand { id: "app.checkUpdates", label: "Check for Updates…", params: "{}" },
     UiCommand { id: "app.palette", label: "Command Palette", params: "{}" },
     UiCommand { id: "app.preferences", label: "Preferences…", params: "{}" },
@@ -107,7 +108,7 @@ pub static UI_COMMANDS: &[UiCommand] = &[
     },
     UiCommand { id: "app.find", label: "Find…", params: "{}" },
     UiCommand { id: "app.replace", label: "Replace…", params: "{}" },
-    UiCommand { id: "app.links", label: "Project Links", params: "{} → {appPage, github, issues, basedOn}" },
+    UiCommand { id: "app.links", label: "Project Links", params: "{} → {appPage, github, issues, basedOn, donate}" },
     UiCommand { id: "tool.set", label: "Tool", params: "{kind: select|shape|textBox|ink, preset?, mode?, color?, width?, toggle?: bool}" },
     UiCommand { id: "view.handoutPerPage", label: "Slides per Handout Page", params: "{n: 1|2|3|4|6|9}" },
 ];
