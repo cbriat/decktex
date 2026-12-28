@@ -118,6 +118,8 @@ DeckTeX is free and open source. If it is useful to you, you can support its dev
 
 ## License and credits
 
+<a href="https://github.com/cbriat"><img src="https://raw.githubusercontent.com/cbriat/cbriat/HEAD/logos/svg/t1e-seal-indigo.svg" width="64" height="64" align="right" alt="CB seal"></a>
+
 DeckTeX is dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option,
 like DeckCraft. Copyright (c) 2026 Corentin Briat for DeckTeX's changes; copyright (c) 2026
 ArtCraft Team and the DeckCraft contributors for DeckCraft. The files DeckTeX changes are those its
