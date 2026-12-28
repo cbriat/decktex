@@ -2256,3 +2256,18 @@ fn a_displayed_office_equation_stands_where_its_own_justification_puts_it() {
     line.runs.push(Run::new(" and more"));
     assert_eq!(super::display_math_align(&line), None);
 }
+
+#[test]
+fn an_office_equation_keeps_its_own_size_and_an_aligned_system_stays_aligned() {
+    let omml = r#"<m:oMathPara><m:oMath><m:r><a:rPr lang="en-US" sz="2850" i="1"/><m:t>x</m:t></m:r></m:oMath></m:oMathPara>"#;
+    assert_eq!(super::omml_size(omml), Some(28.5));
+    assert_eq!(super::omml_size("<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>"), None);
+    // A matrix whose first column is empty in every row is a system aligned at its `&`s.
+    let system = r#"<m:oMathPara><m:oMath><m:m><m:mr><m:e/><m:e><m:r><m:t>x=y</m:t></m:r></m:e></m:mr><m:mr><m:e/><m:e><m:r><m:t>z=w</m:t></m:r></m:e></m:mr></m:m></m:oMath></m:oMathPara>"#;
+    let (latex, _) = super::omml_to_latex(system).unwrap();
+    assert!(latex.contains("\\begin{aligned}") && !latex.contains("matrix"), "{latex}");
+    // A matrix with entries in its first column stays a matrix.
+    let matrix = r#"<m:oMathPara><m:oMath><m:m><m:mr><m:e><m:r><m:t>a</m:t></m:r></m:e><m:e><m:r><m:t>b</m:t></m:r></m:e></m:mr><m:mr><m:e><m:r><m:t>c</m:t></m:r></m:e><m:e><m:r><m:t>d</m:t></m:r></m:e></m:mr></m:m></m:oMath></m:oMathPara>"#;
+    let (latex, _) = super::omml_to_latex(matrix).unwrap();
+    assert!(latex.contains("matrix") && !latex.contains("aligned"), "{latex}");
+}

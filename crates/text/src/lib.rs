@@ -598,6 +598,101 @@ pub fn fit_width(ctx: &Ctx, shape: &Shape, body: &TextBody, rect: Rect, fields: 
 #[cfg(test)]
 mod tests;
 
+/// `matrix` environments whose every row starts with `&` (an empty first column) as `aligned`:
+/// how a system of equations aligned in LaTeX (`&\dot x = y \\ &\dot y = …`) comes back from
+/// Keynote's and other converters' Office equations, left-aligned and in display style as its
+/// author set it, not centred in matrix cells with small fractions.
+fn aligned_systems(latex: &str) -> String {
+    const OPEN: &str = "\\begin{matrix}";
+    const CLOSE: &str = "\\end{matrix}";
+    let mut out = String::with_capacity(latex.len());
+    let mut rest = latex;
+    while let Some(at) = rest.find(OPEN) {
+        out.push_str(&rest[..at]);
+        let body_start = at + OPEN.len();
+        // The matching end, past any matrix inside.
+        let (mut depth, mut i, mut end) = (1usize, body_start, None);
+        while i < rest.len() {
+            let tail = rest.get(i..).unwrap_or("");
+            if tail.starts_with(OPEN) {
+                depth += 1;
+                i += OPEN.len();
+            } else if tail.starts_with(CLOSE) {
+                depth -= 1;
+                if depth == 0 {
+                    end = Some(i);
+                    break;
+                }
+                i += CLOSE.len();
+            } else {
+                i += tail.chars().next().map_or(1, char::len_utf8);
+            }
+        }
+        let Some(end) = end else {
+            out.push_str(&rest[at..]);
+            return out;
+        };
+        let body = &rest[body_start..end];
+        let rows = top_level_rows(body);
+        let system = rows.len() > 1 && rows.iter().all(|r| r.trim_start().starts_with('&'));
+        let inner = aligned_systems(body);
+        if system {
+            out.push_str("\\begin{aligned}");
+            out.push_str(&inner);
+            out.push_str("\\end{aligned}");
+        } else {
+            out.push_str(OPEN);
+            out.push_str(&inner);
+            out.push_str(CLOSE);
+        }
+        rest = &rest[end + CLOSE.len()..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// A matrix body's rows: split at `\\` outside braces and nested environments.
+fn top_level_rows(body: &str) -> Vec<&str> {
+    let (mut rows, mut start, mut braces, mut envs) = (Vec::new(), 0, 0i32, 0i32);
+    let bytes = body.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        // (Bytes step through characters: `get` is empty inside one rather than panicking.)
+        let tail = body.get(i..).unwrap_or("");
+        if tail.starts_with("\\begin{") {
+            envs += 1;
+        } else if tail.starts_with("\\end{") {
+            envs -= 1;
+        }
+        match bytes[i] {
+            b'{' => braces += 1,
+            b'}' => braces -= 1,
+            b'\\' if bytes.get(i + 1) == Some(&b'\\') && braces == 0 && envs == 0 => {
+                rows.push(&body[start..i]);
+                start = i + 2;
+                i += 2;
+                continue;
+            }
+            b'\\' => i += 1,
+            _ => {}
+        }
+        i += 1;
+    }
+    rows.push(&body[start..]);
+    rows
+}
+
+/// The size an Office equation sets its text in (its runs' `a:rPr/@sz`, in points), as PowerPoint
+/// draws it whatever the paragraph's size; `None` when it names none.
+pub fn omml_size(omml: &str) -> Option<f64> {
+    omml.match_indices("<a:rPr").find_map(|(at, _)| {
+        let tag = omml.get(at..)?.split('>').next()?;
+        let (_, rest) = tag.split_once(" sz=\"")?;
+        let hundredths: f64 = rest.split('"').next()?.parse().ok()?;
+        (hundredths > 0.0 && hundredths.is_finite()).then_some(hundredths / 100.0)
+    })
+}
+
 /// Where a paragraph that is one displayed Office equation (`m:oMathPara`) sets it: its own
 /// justification (`m:oMathParaPr/m:jc`), centred when it names none, as PowerPoint and Word set
 /// displayed equations whatever the paragraph's alignment. `None` for any other paragraph.
@@ -649,7 +744,7 @@ pub fn omml_to_latex(omml: &str) -> Option<(String, bool)> {
         omml.replacen("<m:oMath", "<m:oMath xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\"", 1)
     };
     let found = craft::math::omml::read_str(&xml)
-        .map(|m| unimath::tidy(&unimath::plain(&craft::math::math_latex::to_latex(&m.nodes))))
+        .map(|m| aligned_systems(&unimath::tidy(&unimath::plain(&craft::math::math_latex::to_latex(&m.nodes)))))
         .filter(|latex| !latex.trim().is_empty())
         .map(|latex| (latex, display));
     if let Ok(mut seen) = SEEN.lock() {

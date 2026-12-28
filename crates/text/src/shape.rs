@@ -51,7 +51,13 @@ pub(crate) fn shape_para(
     // The deck's citation labels, worked out once if this paragraph cites.
     let mut cites: Option<deckcraft_model::bib::CiteLabels> = None;
     for (ri, run) in para.runs.iter().enumerate() {
-        let rp = resolve::run(ctx, shape, para, &run.props);
+        let mut rp = resolve::run(ctx, shape, para, &run.props);
+        // An Office equation is set at the size its own runs name, as PowerPoint draws it.
+        if let RunKind::Math { omml } = &run.kind
+            && let Some(size) = crate::omml_size(omml)
+        {
+            rp.size = Some(size);
+        }
         let mut st = make_style(ctx, &rp, scale, opts.prompt_color);
         let t: String = match &run.kind {
             RunKind::Text => run.text.clone(),

@@ -1229,9 +1229,10 @@ fn text_tex(w: &Writer, ctx: &Ctx, shape: &Shape, body: &TextBody, lines: Option
     }
     let mut out = String::new();
     if lines.is_some() {
-        // Lines meet at their struts: TeX adds no gap of its own where they touch. And lines break
-        // only between words, as on the slide: no hyphens.
-        out.push_str("\\lineskip=0pt\\lineskiplimit=0pt\\hyphenpenalty=10000\\exhyphenpenalty=10000\n");
+        // Lines stand at the slide's pitch even where their letters are taller (exact spacing):
+        // TeX keeps its baseline distance rather than adding a gap. And lines break only between
+        // words, as on the slide: no hyphens.
+        out.push_str("\\lineskip=0pt\\lineskiplimit=-\\maxdimen\\hyphenpenalty=10000\\exhyphenpenalty=10000\n");
     }
     // The lists open around the current paragraph: (environment, level).
     // (With the left margin of its items, and how far their markers hang in front of them.)
@@ -1241,6 +1242,8 @@ fn text_tex(w: &Writer, ctx: &Ctx, shape: &Shape, body: &TextBody, lines: Option
     // body says so, as on the slide.
     let ends = resolve::body(ctx, shape).space_first_last == Some(true);
     let mut tight = false;
+    // The slide's descent under the last paragraph written, for the next one's baseline.
+    let mut prev_down: Option<f64> = None;
     for (i, p) in body.paragraphs.iter().enumerate() {
         let mut props = resolve::para(ctx, shape, p);
         // A displayed Office equation stands where its own justification puts it, as on the slide.
@@ -1285,9 +1288,21 @@ fn text_tex(w: &Writer, ctx: &Ctx, shape: &Shape, body: &TextBody, lines: Option
         let pitch = metrics.map_or(size * 1.2, |m| m.pitch);
         let sized = format!("\\fontsize{{{}}}{{{}}}\\selectfont ", round(size), round(pitch));
         let strut = metrics.map_or_else(String::new, |m| format!("\\rule[-{}]{{0pt}}{{{}}}", bp(m.down), bp(m.up + m.down)));
-        // Paragraphs meet at their struts, as on the slide: no gap of TeX's own before a line
-        // taller than the one above it (its line pitch less the two struts).
-        let meet = if metrics.is_some() { "\\nointerlineskip\n" } else { "" };
+        // Each paragraph's first baseline stands where the slide has it: the slide's descent under
+        // the paragraph above, then this one's height, whatever the letters' own. TeX puts it its
+        // line pitch under the last one less the depth it records, so that depth is set to match.
+        let meet = match (metrics, prev_down) {
+            (Some(m), Some(down)) => {
+                let shift = m.pitch - down - m.up;
+                let sign = if shift < 0.0 { "-" } else { "+" };
+                format!("\\prevdepth=\\dimexpr\\prevdepth{sign}{}\\relax\n", bp(shift.abs()))
+            }
+            // At the top: an empty line there, so the first baseline is this paragraph's height
+            // under the top whatever its letters' height.
+            (Some(m), None) => format!("\\hbox{{}}\\prevdepth=\\dimexpr\\prevdepth+{}\\relax\n", bp((m.pitch - m.up).max(0.0))),
+            (None, _) => String::new(),
+        };
+        prev_down = metrics.map(|m| m.down);
         // PowerPoint's spacing around paragraphs: points, or a share of a line.
         let line = size * 1.2;
         let space = |sp: &Option<deckcraft_model::text::Spacing>| match sp {
@@ -1404,6 +1419,13 @@ fn runs_tex(w: &Writer, ctx: &Ctx, shape: &Shape, p: &Paragraph, para_size: f64,
     if let Some(switch) = w.font_switch(&para_family) {
         let _ = write!(out, "{switch} ");
     }
+    // An equation in its line, at its own size with that size's line spacing: the paragraph's
+    // pitch (as tall as its tallest line) would part the rows of a matrix or an array.
+    // (TeX's own line gaps inside it, so the rows of an array keep apart.)
+    let sized = |size: f64, math: &str| {
+        format!("{{\\fontsize{{{}}}{{{}}}\\selectfont\\lineskip=1pt\\lineskiplimit=0pt {math}}}", round(size), round(size * 1.2))
+    };
+    let run_size = |r: &deckcraft_model::text::Run| resolve::run(ctx, shape, p, &r.props).size.map_or(para_size, |s| s * scale);
     for r in &p.runs {
         match &r.kind {
             RunKind::Equation { latex, display, numbered } => {
@@ -1412,9 +1434,9 @@ fn runs_tex(w: &Writer, ctx: &Ctx, shape: &Shape, p: &Paragraph, para_size: f64,
                     let _ = write!(out, "\\begin{{equation}}\n{latex}\n\\end{{equation}}");
                 } else if *display {
                     // In its line, as the slide shows it (a displayed equation's paragraph is centred).
-                    let _ = write!(out, "$\\displaystyle {latex}$");
+                    out.push_str(&sized(run_size(r), &format!("$\\displaystyle {latex}$")));
                 } else {
-                    let _ = write!(out, "${latex}$");
+                    out.push_str(&sized(run_size(r), &format!("${latex}$")));
                 }
             }
             RunKind::Ref { label, paren } => {
@@ -1431,12 +1453,15 @@ fn runs_tex(w: &Writer, ctx: &Ctx, shape: &Shape, p: &Paragraph, para_size: f64,
             RunKind::Cite { keys, textual } => {
                 let _ = write!(out, "\\cite{}{{{}}}", if *textual { "t" } else { "p" }, keys.join(","));
             }
+            // (An Office equation at the size its own runs name, as on the slide.)
             RunKind::Math { omml } => match deckcraft_text::omml_to_latex(omml) {
                 Some((latex, true)) => {
-                    let _ = write!(out, "$\\displaystyle {latex}$");
+                    let size = deckcraft_text::omml_size(omml).map_or_else(|| run_size(r), |s| s * scale);
+                    out.push_str(&sized(size, &format!("$\\displaystyle {latex}$")));
                 }
                 Some((latex, false)) => {
-                    let _ = write!(out, "${latex}$");
+                    let size = deckcraft_text::omml_size(omml).map_or_else(|| run_size(r), |s| s * scale);
+                    out.push_str(&sized(size, &format!("${latex}$")));
                 }
                 None => out.push_str("% (an equation that could not be converted)\n"),
             },
@@ -1562,9 +1587,11 @@ mod tests {
         let body = &tex[from..from + tex[from..].find("\\end{textblock*}").unwrap()];
         let (s_at, l_at) = (body.find("Small").unwrap(), body.find("Large").unwrap());
         assert!(!body[..s_at].contains("\\vspace") && body[s_at..l_at].contains("\\vspace"), "{body}");
-        // The taller paragraph meets the one above at its strut: no gap of TeX's own between.
-        let before_large = body[..l_at].lines().filter(|l| !l.starts_with("\\vspace")).nth_back(1).unwrap_or_default();
-        assert_eq!(before_large, "\\nointerlineskip", "{body}");
+        // Each paragraph's first baseline is set where the slide has it: TeX's record of the depth
+        // above is adjusted first, the box starting with an empty line.
+        let before = |at: usize| body[..at].lines().filter(|l| !l.starts_with("\\vspace")).nth_back(1).unwrap_or_default();
+        assert!(before(s_at).starts_with("\\hbox{}\\prevdepth="), "{body}");
+        assert!(before(l_at).starts_with("\\prevdepth=\\dimexpr\\prevdepth"), "{body}");
     }
 
     #[test]
