@@ -21,6 +21,11 @@ use crate::{Result, Session};
 
 /// The tag a code box carries: its language key.
 pub const TAG: &str = "DECKTEX_CODE";
+/// The tag of a code box whose lines are numbered: the first line's number.
+pub const LINES_TAG: &str = "DECKTEX_CODE_LINES";
+/// The language mark of a line number's run, so it is never taken for code (BCP 47: no
+/// linguistic content, private use).
+const NUMBER_LANG: &str = "zxx-x-linenumber";
 /// The font code boxes are set in (shipped with DeckTeX).
 pub const FONT: &str = "Liberation Mono";
 const DEFAULT_SIZE: f64 = 14.0;
@@ -479,8 +484,9 @@ fn tokens(lang: &Lang, line: &str, in_block: &mut bool) -> Vec<(String, Kind)> {
     out
 }
 
-/// The text of `source` in language `key` as a code box's paragraphs, a line each, at `size`.
-pub fn paragraphs(key: &str, source: &str, size: f64) -> Vec<Paragraph> {
+/// The text of `source` in language `key` as a code box's paragraphs, a line each, at `size`;
+/// numbered from `first` when given.
+pub fn paragraphs(key: &str, source: &str, size: f64, first: Option<u32>) -> Vec<Paragraph> {
     let lang = lang(key).or_else(|| lang("plain")).unwrap_or(&LANGS[0]);
     let props = |kind: Kind| RunProps {
         font: Some(FONT.to_owned()),
@@ -491,10 +497,28 @@ pub fn paragraphs(key: &str, source: &str, size: f64) -> Vec<Paragraph> {
     };
     let mut in_block = false;
     let source = source.replace("\r\n", "\n").replace('\r', "\n").replace('\t', "    ");
-    source
-        .split('\n')
-        .map(|line| Paragraph {
-            runs: tokens(lang, line, &mut in_block).into_iter().map(|(text, kind)| Run { text, props: props(kind), kind: RunKind::Text }).collect(),
+    let lines: Vec<&str> = source.split('\n').collect();
+    // Line numbers right-aligned in a column as wide as the last one, in a quiet grey.
+    let width = first.map_or(0, |f| (f as usize + lines.len()).saturating_sub(1).to_string().len());
+    let number = |n: u32| Run {
+        text: format!("{n:>width$}  "),
+        props: RunProps {
+            fill: Some(Fill::solid(ColorRef::rgb(Rgba::rgb(0x9A, 0xA1, 0xA9)))),
+            lang: Some(NUMBER_LANG.to_owned()),
+            no_proof: Some(true),
+            ..props(Kind::Plain)
+        },
+        kind: RunKind::Text,
+    };
+    lines
+        .iter()
+        .enumerate()
+        .map(|(i, line)| Paragraph {
+            runs: first
+                .map(|f| number(f.saturating_add(i as u32)))
+                .into_iter()
+                .chain(tokens(lang, line, &mut in_block).into_iter().map(|(text, kind)| Run { text, props: props(kind), kind: RunKind::Text }))
+                .collect(),
             end_props: props(Kind::Plain),
             ..Default::default()
         })
@@ -503,7 +527,11 @@ pub fn paragraphs(key: &str, source: &str, size: f64) -> Vec<Paragraph> {
 
 /// The source code in a code box: its lines, as typed.
 pub fn source_of(body: &TextBody) -> String {
-    body.paragraphs.iter().map(|p| p.runs.iter().map(|r| r.text.replace('\u{b}', "\n")).collect::<String>()).collect::<Vec<_>>().join("\n")
+    body.paragraphs
+        .iter()
+        .map(|p| p.runs.iter().filter(|r| r.props.lang.as_deref() != Some(NUMBER_LANG)).map(|r| r.text.replace('\u{b}', "\n")).collect::<String>())
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// The language key of a code box.
@@ -514,10 +542,25 @@ pub fn language_of(shape: &Shape) -> Option<&str> {
 /// Colour `shape`'s code afresh for its language (a code box only), at the size its text has.
 pub fn rehighlight(shape: &mut Shape) {
     let Some(key) = language_of(shape).map(str::to_owned) else { return };
+    let first = first_number(shape);
     let Some(body) = shape.text.as_mut() else { return };
     let size = body.paragraphs.iter().flat_map(|p| &p.runs).find_map(|r| r.props.size).unwrap_or(DEFAULT_SIZE);
     let source = source_of(body);
-    body.paragraphs = paragraphs(&key, &source, size);
+    body.paragraphs = paragraphs(&key, &source, size, first);
+}
+
+/// The first line number of a code box whose lines are numbered.
+pub fn first_number(shape: &Shape) -> Option<u32> {
+    shape.tags.iter().find(|(k, _)| k == LINES_TAG).and_then(|(_, v)| v.trim().parse().ok())
+}
+
+/// `lineNumbers`: `true` numbers from 1, a number from that number, `false` none; absent: unchanged.
+fn numbers_param(p: &Value) -> Option<Option<u32>> {
+    match p.get("lineNumbers")? {
+        Value::Bool(true) => Some(Some(1)),
+        Value::Number(n) => Some(n.as_u64().and_then(|n| u32::try_from(n).ok())),
+        _ => Some(None),
+    }
 }
 
 fn set_tag(shape: &mut Shape, key: &str, value: Option<&str>) {
@@ -528,9 +571,9 @@ fn set_tag(shape: &mut Shape, key: &str, value: Option<&str>) {
 }
 
 /// A code box at `rect`: a light panel with a thin border, the code at `size` in [`FONT`].
-pub fn code_shape(key: &str, source: &str, steps: Option<&str>, size: f64, rect: Xfrm) -> Shape {
+pub fn code_shape(key: &str, source: &str, steps: Option<&str>, first: Option<u32>, size: f64, rect: Xfrm) -> Shape {
     let key = lang(key).map_or("plain", |l| l.key);
-    let mut body = TextBody { paragraphs: paragraphs(key, source, size), ..Default::default() };
+    let mut body = TextBody { paragraphs: paragraphs(key, source, size, first), ..Default::default() };
     body.body.wrap = Some(false);
     body.body.autofit = Some(AutoFit::Shape);
     for inset in [&mut body.body.inset_l, &mut body.body.inset_r] {
@@ -551,6 +594,7 @@ pub fn code_shape(key: &str, source: &str, steps: Option<&str>, size: f64, rect:
     };
     set_tag(&mut shape, TAG, Some(key));
     set_tag(&mut shape, CODE_STEPS_TAG, steps);
+    set_tag(&mut shape, LINES_TAG, first.map(|f| f.to_string()).as_deref());
     shape
 }
 
@@ -561,7 +605,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Code",
             ["Insert", "Text"],
             None,
-            "{language?: python|matlab|julia|r|c|rust|javascript|bash|latex|plain (code.languages), text?, steps?: \"1|3-5|8\" (the lines highlighted when the slide appears, then step by step; the others dimmed), size?: pt, rect?} → {id}: a code box, its code coloured for its language",
+            "{language?: python|matlab|julia|r|c|rust|javascript|bash|latex|plain (code.languages), text?, steps?: \"1|3-5|8\" (the lines highlighted when the slide appears, then step by step; the others dimmed), lineNumbers?: bool|integer (the first line's number), size?: pt, rect?} → {id}: a code box, its code coloured for its language",
             has_slide,
             insert
         ),
@@ -570,7 +614,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Code Options",
             ["Insert", "Text"],
             None,
-            "{language?, text?, steps?: \"1|3-5|8\" or \"\" for none, ids?}: change the selected code boxes' language, code or line highlights (a text box becomes a code box), and colour the code afresh",
+            "{language?, text?, steps?: \"1|3-5|8\" or \"\" for none, lineNumbers?: bool|integer (the first line's number), ids?}: change the selected code boxes' language, code or line highlights (a text box becomes a code box), and colour the code afresh",
             has_selection,
             set
         ),
@@ -585,7 +629,7 @@ fn insert(s: &mut Session, p: &Value) -> Result<Value> {
     let size = p.get("size").and_then(Value::as_f64).filter(|v| v.is_finite() && *v > 1.0 && *v < 400.0).unwrap_or(DEFAULT_SIZE);
     let slide = s.doc()?.doc.slide_size;
     let rect = rect_param(p, "rect").unwrap_or(Xfrm::new(slide.width * 0.1, slide.height * 0.3, slide.width * 0.6, 60.0));
-    let shape = code_shape(key, text, str_param(p, "steps"), size, rect);
+    let shape = code_shape(key, text, str_param(p, "steps"), numbers_param(p).flatten(), size, rect);
     let id = super::insert::add_shape(s, "insert.code", shape, true)?;
     super::text::fit_text_box(s, id)?;
     if text.is_empty() {
@@ -605,6 +649,7 @@ fn set(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let text = str_param(p, "text").map(str::to_owned);
     let steps = p.get("steps").and_then(Value::as_str).map(str::to_owned);
+    let numbers = numbers_param(p);
     super::edit_shapes(s, p, "code.set", move |sh| {
         if !matches!(sh.kind, ShapeKind::Shape) {
             return Ok(());
@@ -614,9 +659,13 @@ fn set(s: &mut Session, p: &Value) -> Result<Value> {
         if let Some(steps) = &steps {
             set_tag(sh, CODE_STEPS_TAG, Some(steps));
         }
+        if let Some(first) = numbers {
+            set_tag(sh, LINES_TAG, first.map(|f| f.to_string()).as_deref());
+        }
         if let Some(text) = &text {
             let size = sh.text.as_ref().and_then(|b| b.paragraphs.iter().flat_map(|p| &p.runs).find_map(|r| r.props.size)).unwrap_or(DEFAULT_SIZE);
-            sh.text.get_or_insert_with(TextBody::default).paragraphs = paragraphs(key, text, size);
+            let first = first_number(sh);
+            sh.text.get_or_insert_with(TextBody::default).paragraphs = paragraphs(key, text, size, first);
         } else {
             rehighlight(sh);
         }
@@ -663,6 +712,20 @@ mod tests {
         assert_eq!(kind_of(&next, "still"), Kind::Comment);
         assert_eq!(kind_of(&next, "return"), Kind::Keyword);
         assert_eq!(kind_of(&kinds("latex", r"\frac{a}{b} % c"), r"\frac"), Kind::Keyword);
+    }
+
+    /// Numbered lines: the numbers stand in a column of their own and are never taken for code.
+    #[test]
+    fn numbered_lines_keep_the_code_as_written() {
+        let source = "x = 1\n\ny = x";
+        let mut shape = code_shape("python", source, None, Some(9), 12.0, Xfrm::new(0.0, 0.0, 200.0, 50.0));
+        let body = shape.text.clone().unwrap();
+        let first: Vec<String> = body.paragraphs.iter().map(|p| p.runs[0].text.clone()).collect();
+        assert_eq!(first.iter().map(|t| t.len()).collect::<std::collections::HashSet<_>>().len(), 1, "one column: {first:?}");
+        assert!(first[0].trim() == "9" && first[2].trim() == "11");
+        assert_eq!(source_of(&body), source, "the numbers are not code");
+        rehighlight(&mut shape);
+        assert_eq!(source_of(shape.text.as_ref().unwrap()), source, "and stay out of it when recoloured");
     }
 
     /// Steps `1|3`: line 1 stands out when the slide appears and line 3 at the click; the other
@@ -712,7 +775,7 @@ mod tests {
     #[test]
     fn a_code_box_keeps_its_lines_and_recolours_them() {
         let source = "for i in range(3):\n    print(i)";
-        let mut shape = code_shape("py", source, Some("1|2"), 12.0, Xfrm::new(0.0, 0.0, 200.0, 50.0));
+        let mut shape = code_shape("py", source, Some("1|2"), None, 12.0, Xfrm::new(0.0, 0.0, 200.0, 50.0));
         assert_eq!(language_of(&shape), Some("python"));
         let body = shape.text.clone().unwrap();
         assert_eq!(body.paragraphs.len(), 2, "a paragraph a line");

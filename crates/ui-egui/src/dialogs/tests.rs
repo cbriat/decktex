@@ -324,7 +324,7 @@ fn the_code_dialog_inserts_a_code_box() {
     h.run_steps(2);
     h.state_mut().run("app.dialog", json!({"id": "code"})).unwrap();
     h.run_steps(2);
-    for (field, value) in [("language", json!("matlab")), ("code", json!("x = A \\ b;\ny = x'")), ("steps", json!("1|2"))] {
+    for (field, value) in [("language", json!("matlab")), ("code", json!("x = A \\ b;\ny = x'")), ("steps", json!("1|2")), ("numbers", json!(true))] {
         dialog_method(&mut h, "ui.dialog.set", json!({"dialog": "top", "field": field, "value": value})).unwrap();
     }
     dialog_method(&mut h, "ui.dialog.confirm", json!({"dialog": "top"})).unwrap();
@@ -334,4 +334,7 @@ fn the_code_dialog_inserts_a_code_box() {
     assert_eq!(deckcraft_engine::cmd::code::language_of(shape), Some("matlab"));
     assert_eq!(shape.text.as_ref().map(|t| t.paragraphs.len()), Some(2), "a paragraph a line");
     assert!(shape.tags.iter().any(|(k, v)| k == deckcraft_model::overlay::CODE_STEPS_TAG && v == "1|2"));
+    assert_eq!(deckcraft_engine::cmd::code::first_number(shape), Some(1), "numbered from 1");
+    let source = deckcraft_engine::cmd::code::source_of(shape.text.as_ref().unwrap());
+    assert_eq!(source, "x = A \\ b;\ny = x'", "the numbers are not part of the code");
 }
