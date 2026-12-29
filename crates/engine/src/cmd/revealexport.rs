@@ -8,8 +8,9 @@
 //! their own, one for each state, shown and hidden as reveal.js fragments (fades), in the order
 //! the slide show plays them. Videos embedded in the deck play in the page, links stay
 //! clickable, speaker notes go to reveal.js's speaker view (S), hidden slides stay hidden, and
-//! transitions become the nearest reveal.js one. reveal.js's own arrows show only in the speaker
-//! view, so nothing covers the slides.
+//! transitions become the nearest reveal.js one. A main slide and its detail slides
+//! ([`deckcraft_model::Slide::is_detail`]) are a vertical stack. reveal.js's own arrows show only
+//! in the speaker view, so nothing covers the slides.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -54,8 +55,23 @@ pub fn reveal(doc: &Presentation, width: u32) -> RevealExport {
     let mut out = Out { doc, scale, notes: Vec::new() };
     let ids: HashMap<deckcraft_model::SlideId, usize> = doc.slides.iter().enumerate().map(|(i, s)| (s.id, i)).collect();
     let mut sections = String::new();
+    // A main slide and its detail slides are a vertical stack: → passes it by, ↓ goes down it.
+    let detail = |i: usize| i > 0 && doc.slides.get(i).is_some_and(|s| s.is_detail());
+    let mut stacked = false;
     for (i, slide) in doc.slides.iter().enumerate() {
+        if !detail(i) {
+            if stacked {
+                sections.push_str("</section>\n");
+            }
+            stacked = detail(i + 1);
+            if stacked {
+                sections.push_str("<section>\n");
+            }
+        }
         out.slide(&mut sections, i, slide, (w, h), &ids);
+    }
+    if stacked {
+        sections.push_str("</section>\n");
     }
     let title = if doc.props.title.trim().is_empty() { "Presentation" } else { doc.props.title.trim() };
     let mut html = String::with_capacity(sections.len() + 400_000);
@@ -498,6 +514,27 @@ mod tests {
         assert!(!sections[1].contains("fragment"), "a slide with no clicks has none");
         // reveal.js plays it from the file itself, offline.
         assert!(html.contains("<script src=\"data:text/javascript;base64,") && html.contains("Reveal.initialize("));
+    }
+
+    #[test]
+    fn detail_slides_stack_under_their_main_slide() {
+        let mut s = Session::with_new();
+        for _ in 0..3 {
+            s.execute("slide.new", &json!({})).unwrap();
+        }
+        // Slides 2 and 3 (indices 1, 2) under slide 1; slide 4 a main slide again.
+        for i in [1, 2] {
+            s.execute("slide.detail", &json!({"index": i, "detail": true})).unwrap();
+        }
+        let html = reveal(&s.doc().unwrap().doc, 320).html;
+        let slides = &html[html.find("<div class=\"slides\">").unwrap()..];
+        let stack = slides.find("<section>\n<section id=\"s1\"").expect("slide 1 opens a stack");
+        let close = slides[stack..].find("</section>\n</section>\n").expect("the stack closes") + stack;
+        for n in 1..=3 {
+            let at = slides.find(&format!("<section id=\"s{n}\"")).unwrap();
+            assert!(stack < at && at < close, "slide {n} is in the stack");
+        }
+        assert!(slides.find("<section id=\"s4\"").unwrap() > close, "slide 4 is a column of its own");
     }
 
     #[test]

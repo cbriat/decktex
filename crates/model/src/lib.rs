@@ -682,7 +682,34 @@ impl Default for Slide {
     }
 }
 
+/// The slide tag that makes a slide a detail slide ([`Slide::is_detail`]). A tag, so the mark is kept
+/// in PowerPoint files (`p:custDataLst`) as well as in DeckTeX's own.
+pub const DETAIL_TAG: &str = "DECKTEX_DETAIL";
+
+/// The main slide slide `i` belongs to: `i` itself, or for a detail slide the nearest slide above it
+/// that is not one (the first slide is always a main slide).
+pub fn main_slide(pres: &Presentation, i: usize) -> usize {
+    let mut k = i.min(pres.slides.len().saturating_sub(1));
+    while k > 0 && pres.slides.get(k).is_some_and(|s| s.is_detail()) {
+        k -= 1;
+    }
+    k
+}
+
 impl Slide {
+    /// A detail slide belongs to the main slide above it, as the slides under a reveal.js slide
+    /// do: the show's → and ← pass it by while ↓, Space and clicks still show it, the slide pane
+    /// marks it, and a reveal.js export stacks it under that slide.
+    pub fn is_detail(&self) -> bool {
+        self.tags.iter().any(|(k, v)| k == DETAIL_TAG && v != "0")
+    }
+    /// Make the slide a detail slide or a main slide ([`Slide::is_detail`]).
+    pub fn set_detail(&mut self, on: bool) {
+        self.tags.retain(|(k, _)| k != DETAIL_TAG);
+        if on {
+            self.tags.push((DETAIL_TAG.to_owned(), "1".to_owned()));
+        }
+    }
     pub fn shape(&self, id: ShapeId) -> Option<&Shape> {
         find_shape(&self.shapes, id)
     }

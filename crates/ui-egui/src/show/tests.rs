@@ -2355,3 +2355,37 @@ fn finishing_a_transition_holds_an_elapsed_after_timing_for_that_pass() {
     assert!(show.queue_clock_actions(&doc, &media, now + 0.25, &mut actions));
     assert!(!actions.is_empty(), "a later pass takes the elapsed After timing");
 }
+
+/// Detail slides in the show: → passes them by to the next main slide, ↓ goes through them, ← goes
+/// back up to their main slide.
+#[test]
+fn arrow_keys_pass_detail_slides_by_and_down_enters_them() {
+    let mut session = deckcraft_engine::Session::with_new();
+    for _ in 0..3 {
+        session.execute("slide.new", &json!({})).unwrap();
+    }
+    for i in [1, 2] {
+        session.execute("slide.detail", &json!({"index": i, "detail": true})).unwrap();
+    }
+    let mut harness =
+        harness_with(session, Services::default(), egui_kittest::Harness::builder().with_size(vec2(1000.0, 700.0)).with_step_dt(0.25), |_| {});
+    harness.state_mut().ui.presenter_view = false;
+    harness.run_steps(3);
+    harness.state_mut().start_show(0, false);
+    harness.run_steps(2);
+    for (key, slide) in [
+        (egui::Key::ArrowDown, 1),
+        (egui::Key::ArrowDown, 2),
+        (egui::Key::ArrowLeft, 0),
+        (egui::Key::ArrowRight, 3),
+        (egui::Key::ArrowUp, 2),
+        (egui::Key::ArrowLeft, 0),
+        (egui::Key::ArrowRight, 3),
+        (egui::Key::ArrowLeft, 0),
+        (egui::Key::Space, 1),
+    ] {
+        harness.key_press(key);
+        harness.run_steps(2);
+        assert_eq!(harness.state().show.as_ref().unwrap().state.slide, slide, "after {key:?}");
+    }
+}

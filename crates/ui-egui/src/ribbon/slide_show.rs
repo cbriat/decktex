@@ -39,6 +39,7 @@ pub(crate) fn slide_show(app: &mut SlideApp, row: &mut RibbonRow<'_>) {
             .arrangement(Arrangement::Stacked)
             .show(ui);
         ToggleButton::command("slide.hide").icon(Icon::HideSlide.id()).label(tl!("Hide Slide")).arrangement(Arrangement::Stacked).show(ui);
+        ToggleButton::command("slide.detail").icon(Icon::IncreaseIndent.id()).label(tl!("Detail Slide")).arrangement(Arrangement::Stacked).show(ui);
     });
     row.group(RibbonGroup::new("slideShow.rehearse", "Rehearse", Icon::RehearseTimings.id().into()), |ui| {
         Button::command(CommandRef::with_params("show.start", json!({"rehearse": true})))

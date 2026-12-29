@@ -336,6 +336,58 @@ impl ShowState {
         }
     }
 
+    /// →: as [`ShowState::next`] while the slide has steps to play; then on to the next main slide,
+    /// past the detail slides under this one ([`deckcraft_model::Slide::is_detail`]), as reveal.js's
+    /// right arrow passes a column of slides by. In a deck with no detail slides it is `next`.
+    pub fn next_main(&mut self, pres: &Presentation) -> ShowAction {
+        let steps = ShowState::steps(pres, self.slide);
+        let zoom_back = self.zoom.is_some_and(|(_, until)| until == self.slide);
+        if self.ended || self.playing || self.step < steps || zoom_back || !pres.slides.iter().any(|s| s.is_detail()) {
+            return self.next(pres);
+        }
+        let order = self.visit(pres);
+        let after = order.iter().position(|&i| i == self.slide).map_or(0, |p| p + 1);
+        let target = order.iter().skip(after).copied().find(|&i| pres.slides.get(i).is_some_and(|s| !s.is_detail()));
+        match target {
+            Some(i) => {
+                self.enter_forward(pres, i);
+                ShowAction::Slide(i)
+            }
+            // Only detail slides left: the end, as past the last slide.
+            None if !looping(pres) => {
+                self.ended = true;
+                self.playing = false;
+                ShowAction::End
+            }
+            None => self.next(pres),
+        }
+    }
+
+    /// ←: as [`ShowState::prev`] while steps of the slide have played; then from a detail slide back
+    /// up to its main slide, and from a main slide back to the main slide before it, fully built. In
+    /// a deck with no detail slides it is `prev`.
+    pub fn prev_main(&mut self, pres: &Presentation) -> ShowAction {
+        if self.ended || self.playing || self.step > 0 || !pres.slides.iter().any(|s| s.is_detail()) {
+            return self.prev(pres);
+        }
+        let order = self.visit(pres);
+        let here = order.iter().position(|&i| i == self.slide).unwrap_or(0);
+        let target = order.iter().take(here).rev().copied().find(|&i| pres.slides.get(i).is_some_and(|s| !s.is_detail()));
+        match target {
+            Some(i) => {
+                let seen = self.runs.get(&i).is_some_and(|r| r.visited);
+                self.enter(pres, i);
+                if !seen {
+                    self.step = ShowState::steps(pres, i);
+                    self.playing = false;
+                }
+                self.backward = true;
+                ShowAction::Slide(i)
+            }
+            None => ShowAction::None,
+        }
+    }
+
     /// The playing step reached its end (the UI's clock passed `step_duration`).
     pub fn step_done(&mut self, pres: &Presentation) -> ShowAction {
         if !self.playing {

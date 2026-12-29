@@ -264,8 +264,13 @@ impl CanvasTool for ShowTool<'_> {
     /// that bind them. Enter, Escape and the deletes stay with the show scope.
     fn key(&mut self, key: &ToolKey, cx: &mut ToolContext<'_>) -> bool {
         let command = match key {
+            // → and ← pass detail slides by (the main-slide moves); ↓ and ↑ go through every slide.
             ToolKey::Nudge { direction, mods, .. } if mods.is_none() => {
-                if direction.x > 0.0 || direction.y > 0.0 {
+                if direction.x > 0.0 {
+                    ShowCommands::NextMain
+                } else if direction.x < 0.0 {
+                    ShowCommands::PreviousMain
+                } else if direction.y > 0.0 {
                     ShowCommands::Next
                 } else {
                     ShowCommands::Previous

@@ -18,11 +18,19 @@ pub(crate) enum ShowWindow {
 #[command(prefix = "show", scope = "show")]
 pub(crate) enum ShowCommands {
     /// Finish a step, start the next one, advance, or exit the end screen.
-    #[command(label = "Next", default = "Right", default = "Down", default = "Space", default = "PageDown", default = "N")]
+    #[command(label = "Next", default = "Down", default = "Space", default = "PageDown", default = "N")]
     Next,
     /// Return to the previous step or slide.
-    #[command(label = "Previous", default = "Left", default = "Up", default = "PageUp", default = "P")]
+    #[command(label = "Previous", default = "Up", default = "PageUp", default = "P")]
     Previous,
+    /// Next, but past the detail slides of the slide shown, to the next main slide (Next in a deck
+    /// with no detail slides).
+    #[command(label = "Next main slide", default = "Right")]
+    NextMain,
+    /// Previous, but back to the main slide before this one's (Previous in a deck with no detail
+    /// slides).
+    #[command(label = "Previous main slide", default = "Left")]
+    PreviousMain,
     /// Visit the first slide in the show's range.
     #[command(label = "First slide", default = "Home")]
     First,
@@ -175,6 +183,20 @@ pub(crate) fn run_command(
         Previous | EraseTyped => {
             show.ended = false;
             Some(show.state.prev(doc))
+        }
+        NextMain => {
+            if show.ended {
+                keep = false;
+                None
+            } else if show.finish_transition(now) {
+                None
+            } else {
+                Some(show.state.next_main(doc))
+            }
+        }
+        PreviousMain => {
+            show.ended = false;
+            Some(show.state.prev_main(doc))
         }
         Cancel | Back => {
             let cleared = command == Cancel && show.clear_goto();

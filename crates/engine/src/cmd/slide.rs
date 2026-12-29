@@ -40,6 +40,15 @@ pub fn specs() -> Vec<CommandSpec> {
         cmd!(noundo "slide.selectRange", "Select Slide Range", [], None, "{to: index, from?: index (default the current slide), add?: bool (keep the slides already selected)}", has_slide, select_range),
         cmd!(noundo "slide.selectSlides", "Select Slides", [], None, "{ids?: [slide id], indices?: [index], add?: bool, anchor?: slide id (the range anchor of a grid selection)}", has_slide, select_slides),
         cmd!("slide.hide", "Hide Slide", ["Slide Show", "Set Up"], None, "{index?, hidden?: bool}", has_slide, hide),
+        cmd!(
+            "slide.detail",
+            "Detail Slide",
+            ["Slide Show", "Set Up"],
+            None,
+            "{index?, detail?: bool (else toggles)} → {detail}: make the selected slides details of the main slide above them (the show's → and ← pass them by; ↓, Space and clicks show them; a reveal.js export stacks them under it), or main slides again. The first slide stays a main slide",
+            has_slide,
+            detail
+        ),
         cmd!("slide.layout", "Layout", ["Home", "Slides"], None, "{layout: name or kind, index?}", has_slide, set_layout),
         cmd!("slide.reset", "Reset", ["Home", "Slides"], None, "{index?}", has_slide, reset),
         cmd!(
@@ -516,6 +525,32 @@ fn hide(s: &mut Session, p: &Value) -> Result<Value> {
     })
 }
 
+fn detail(s: &mut Session, p: &Value) -> Result<Value> {
+    let targets: Vec<usize> = match opt_usize_param(p, "index", "slide.detail")? {
+        Some(i) => vec![i],
+        None => {
+            let st = s.doc()?;
+            let v: Vec<usize> = st.selection.slides.iter().filter_map(|id| st.doc.slide_index(*id)).collect();
+            if v.is_empty() { vec![st.selection.slide] } else { v }
+        }
+    };
+    s.edit(|doc, _| {
+        // (The first slide has no slide above it to belong to.)
+        let targets: Vec<usize> = targets.iter().copied().filter(|i| *i > 0 && *i < doc.slides.len()).collect();
+        if targets.is_empty() {
+            return Err(bad("slide.detail", "the first slide is always a main slide"));
+        }
+        let all_detail = targets.iter().all(|i| doc.slides.get(*i).is_some_and(|x| x.is_detail()));
+        let value = bool_param(p, "detail").unwrap_or(!all_detail);
+        for i in &targets {
+            if let Some(sl) = doc.slides.get_mut(*i) {
+                Arc::make_mut(sl).set_detail(value);
+            }
+        }
+        Ok(json!({"detail": value}))
+    })
+}
+
 /// Re-map a slide's placeholders onto a new layout (content kept, matched by type/index).
 pub fn apply_layout(doc: &mut Presentation, index: usize, layout: LayoutId) -> Result<()> {
     let lay_shapes: Vec<deckcraft_model::Shape> =
@@ -818,6 +853,27 @@ mod tests {
     use serde_json::json;
 
     use crate::Session;
+
+    /// Detail slides: the menu row toggles the selected slides, the first slide stays a main slide,
+    /// Undo takes it back and a PowerPoint copy keeps it.
+    #[test]
+    fn slides_become_details_and_back() {
+        let mut s = Session::with_new();
+        for _ in 0..2 {
+            s.execute("slide.new", &json!({})).expect("new slide");
+        }
+        let detail = |s: &Session| s.doc().expect("doc").doc.slides.iter().map(|x| x.is_detail()).collect::<Vec<_>>();
+        assert_eq!(s.execute("slide.detail", &json!({})).expect("detail")["detail"], json!(true), "the current slide, the last");
+        assert_eq!(detail(&s), [false, false, true]);
+        assert!(s.execute("slide.detail", &json!({"index": 0})).is_err(), "the first slide has no slide above it");
+        let bytes = crate::cmd::file::save_bytes(&s.doc().expect("doc").doc, "pptx").expect("pptx");
+        let (back, _) = crate::cmd::file::open_checked("deck.pptx", &bytes).expect("reopen");
+        assert_eq!(back.slides.iter().map(|x| x.is_detail()).collect::<Vec<_>>(), [false, false, true], "kept in PowerPoint files");
+        s.execute("slide.detail", &json!({})).expect("toggle");
+        assert_eq!(detail(&s), [false, false, false], "the row toggles back");
+        s.execute("edit.undo", &json!({})).expect("undo");
+        assert_eq!(detail(&s), [false, false, true]);
+    }
 
     #[test]
     fn consecutive_notes_edits_are_one_undo_step() {

@@ -1078,6 +1078,34 @@ fn pres(n: usize) -> Presentation {
     Presentation { slides: (0..n).map(|i| Arc::new(Slide { id: SlideId(1000 + i as u32), ..Default::default() })).collect(), ..Default::default() }
 }
 
+/// Detail slides (2 and 3 under slide 1): → passes them by, as reveal.js's right arrow does, and ←
+/// goes back to the main slide (from a detail slide, its own); Next and Previous (↓, Space, clicks)
+/// still go through every slide.
+#[test]
+fn right_and_left_pass_detail_slides_by() {
+    let mut p = pres(5);
+    for i in [2, 3] {
+        Arc::make_mut(&mut p.slides[i]).set_detail(true);
+    }
+    let mut s = ShowState::new(&p);
+    assert_eq!(s.next_main(&p), ShowAction::Slide(1));
+    assert_eq!(s.next_main(&p), ShowAction::Slide(4), "→ passes the details of slide 1 by");
+    assert_eq!(s.prev_main(&p), ShowAction::Slide(1));
+    assert_eq!(s.next(&p), ShowAction::Slide(2), "Next goes into them");
+    assert_eq!(s.next(&p), ShowAction::Slide(3));
+    assert_eq!(s.prev_main(&p), ShowAction::Slide(1), "← from a detail goes back up to its main slide");
+    assert_eq!(s.prev_main(&p), ShowAction::Slide(0));
+    assert_eq!(s.goto(&p, 3), ShowAction::Slide(3));
+    assert_eq!(s.next_main(&p), ShowAction::Slide(4));
+    assert_eq!(s.next_main(&p), ShowAction::End);
+    // A deck with no detail slides: → and ← are Next and Previous.
+    let plain = pres(3);
+    let mut s = ShowState::new(&plain);
+    assert_eq!(s.next_main(&plain), ShowAction::Slide(1));
+    assert_eq!(s.next_main(&plain), ShowAction::Slide(2));
+    assert_eq!(s.prev_main(&plain), ShowAction::Slide(1));
+}
+
 #[test]
 fn show_skips_hidden_slides() {
     let mut p = pres(4);

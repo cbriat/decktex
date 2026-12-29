@@ -54,6 +54,7 @@ pub(crate) fn publish(app: &mut SlideApp, states: &mut CommandStates) {
         ("animation.painter", app.session.anim_painter.is_some()),
         ("animation.preview", app.anim_preview_active()),
         ("slide.hide", app.session.active().and_then(|st| st.current_slide()).is_some_and(|slide| slide.hidden)),
+        ("slide.detail", app.session.active().and_then(|st| st.current_slide()).is_some_and(|slide| slide.is_detail())),
         ("show.presenter", app.ui.presenter_view),
         ("view.ruler", app.ui.ruler),
         ("view.gridlines", app.ui.gridlines),

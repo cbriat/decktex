@@ -30,6 +30,9 @@ craft::ui::words! {
         masters: plain = "Masters";
         new_slide: plain = "+ New Slide";
         has_animation: plain = "Has animation or transition";
+        detail_of: template "panels.detailOf" = "Detail of slide {number}";
+        make_detail: plain = "Make Detail Slide";
+        make_main: plain = "Make Main Slide";
         slide_menu: plain = "Slide";
         section_menu: plain = "Section";
         layout: plain = "Layout";
@@ -121,6 +124,11 @@ pub(crate) fn body(app: &mut SlideApp, ui: &mut Ui, cx: &mut BodyCx<'_>) {
             .picture(aspect, thumb_source::picture(label, ThumbKey::Slide(slide.id), &store, &pictures));
         if slide.hidden {
             tile = tile.hidden();
+        }
+        // A detail slide: marked with the main slide it belongs to (the show's → and ← pass it by).
+        if slide.is_detail() && index[key] > 0 {
+            let main = cx.format().integer((deckcraft_model::main_slide(&doc, index[key]) + 1) as u64);
+            tile = tile.mark(TileMark::new(crate::icons::Icon::IncreaseIndent.id(), words.detail_of.fill(&[("number", &main)])));
         }
         if !slide.animations.is_empty() || slide.transition.as_ref().is_some_and(|transition| transition.kind != "none") {
             tile = tile.mark(TileMark::new(IconId::new("star_filled"), words.has_animation.clone()));
@@ -271,6 +279,21 @@ pub(crate) fn slide_menu(ui: &mut Ui, app: &mut SlideApp, key: u64, opener: &Res
         let label = if all_hidden { words.show_slide.clone() } else { words.hide_slide.clone() };
         if MenuItem::new(label).show(ui).ran {
             let _ = app.run("slide.hide", json!({}));
+            cx.request_close();
+        }
+        // Detail slides, as Hide Slide: the row toggles every selected slide but the first slide of the deck.
+        let all_detail = app.session.active().is_some_and(|state| {
+            let sel = &state.selection;
+            let mut targets: Vec<usize> = sel.slides.iter().filter_map(|id| state.doc.slide_index(*id)).collect();
+            if targets.is_empty() {
+                targets.push(sel.slide);
+            }
+            targets.retain(|at| *at > 0);
+            !targets.is_empty() && targets.iter().all(|at| state.doc.slides.get(*at).is_some_and(|slide| slide.is_detail()))
+        });
+        let label = if all_detail { words.make_main.clone() } else { words.make_detail.clone() };
+        if MenuItem::new(label).enabled(at > 0).show(ui).ran {
+            let _ = app.run("slide.detail", json!({}));
             cx.request_close();
         }
     });
