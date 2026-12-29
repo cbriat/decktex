@@ -109,7 +109,16 @@ pub(crate) fn sheet(ui: &mut Ui, slides: GridSource<'_>, current: usize, aspect:
             let output = grid(aspect).selection(Bind::bound(&mut selection)).show_items(ui, &source, &mut |&index, _| {
                 let hidden = matches!(&slides, GridSource::Deck { doc, .. } if doc.slides.get(index).is_some_and(|slide| slide.hidden));
                 let template = if hidden { "{n}  Hidden" } else { "{n}" };
-                let label = env.words.get(Word::plain(template)).replace("{n}", &(index + 1).to_string());
+                let mut label = env.words.get(Word::plain(template)).replace("{n}", &(index + 1).to_string());
+                // A detail slide says which main slide it belongs to.
+                if let GridSource::Deck { doc, .. } = &slides
+                    && index > 0
+                    && doc.slides.get(index).is_some_and(|slide| slide.is_detail())
+                {
+                    let main = deckcraft_model::main_slide(doc, index) + 1;
+                    label.push_str("  ");
+                    label.push_str(&env.words.get(Word::plain("Detail of {m}")).replace("{m}", &main.to_string()));
+                }
                 // The tile carries the slide's name; its picture is decoration.
                 let picture = match &slides {
                     GridSource::Deck { doc, thumbs, source } => thumb_source::picture("", ThumbKey::Slide(doc.slides[index].id), thumbs, source),
