@@ -270,3 +270,30 @@ fn the_open_dialog_reads_the_caret_word_and_the_shape_click() {
         assert!(super::open_keys(&h.ctx).is_empty());
     }
 }
+
+/// A `.tex` export is the document and the pictures it includes: the pictures are written beside
+/// it under the names the document gives them, not numbered copies of the document's name.
+#[test]
+fn export_dialog_writes_a_tex_and_its_pictures_under_their_own_names() {
+    let files = Arc::new(ScriptedFiles::new().saving_suggested());
+    let mut session = deckcraft_engine::Session::with_new();
+    let png = deckcraft_render::Image { width: 2, height: 2, pixels: vec![255; 16] }.to_png();
+    session.execute("insert.picture", &json!({"data": deckcraft_engine::cmd::base64_encode(&png), "name": "dot.png"})).unwrap();
+    let mut h = export_harness(session, files.clone());
+    h.run_steps(2);
+    h.state_mut().run("app.exportDialog", json!({})).unwrap();
+    h.run_steps(2);
+    dialog_method(&mut h, "ui.dialog.set", json!({"dialog": "top", "field": "fmt", "value": "tex"})).unwrap();
+    dialog_method(&mut h, "ui.dialog.confirm", json!({"dialog": "top"})).unwrap();
+    h.run_steps(6);
+    let written = files.written();
+    let tex = written.iter().find(|p| p.extension().is_some_and(|e| e == "tex")).expect("the document");
+    let source = String::from_utf8(files.file(tex).unwrap()).unwrap();
+    let pictures: Vec<_> = written.iter().filter(|p| p.extension().is_some_and(|e| e == "png")).collect();
+    assert!(!pictures.is_empty(), "the picture is written as a picture: {written:?}");
+    for p in pictures {
+        let name = p.file_name().unwrap().to_string_lossy();
+        assert!(source.contains(name.as_ref()), "the document includes {name} by that name");
+        assert_eq!(p.parent(), tex.parent(), "beside the document");
+    }
+}

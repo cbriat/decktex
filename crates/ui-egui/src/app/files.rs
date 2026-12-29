@@ -64,13 +64,16 @@ enum SaveSource {
     Document(Arc<Presentation>),
     Outline(Arc<Presentation>),
     Copy,
+    /// A copy that reads files of its own (a `.tex` and its pictures): the first file is written
+    /// where chosen, the others beside it under their own names, the ones the first refers to.
+    CopyWithFiles,
 }
 
 impl SaveSource {
     fn document_snapshot(&self) -> Option<&Arc<Presentation>> {
         match self {
             Self::Document(snapshot) => Some(snapshot),
-            Self::Outline(_) | Self::Copy => None,
+            Self::Outline(_) | Self::Copy | Self::CopyWithFiles => None,
         }
     }
 }
@@ -310,7 +313,11 @@ impl SlideApp {
                 }
             }
         };
-        let source = if format == "txt" { SaveSource::Outline(doc) } else { SaveSource::Copy };
+        let source = match format {
+            "txt" => SaveSource::Outline(doc),
+            "tex" => SaveSource::CopyWithFiles,
+            _ => SaveSource::Copy,
+        };
         self.submit_save(uid, source, files, &suggested, false, instance)
     }
 
@@ -1151,7 +1158,10 @@ impl SlideApp {
         let intent = if transfer.save_as { WriteIntent::SaveAs } else { WriteIntent::Save };
         let multiple = transfer.files.len() > 1;
         for (index, (name, bytes)) in transfer.files.iter().enumerate() {
-            let out = if multiple {
+            let out = if matches!(transfer.source, SaveSource::CopyWithFiles) && index > 0 {
+                // (Its own name only: never a folder of its own.)
+                path.with_file_name(Path::new(name).file_name().unwrap_or_default())
+            } else if multiple && !matches!(transfer.source, SaveSource::CopyWithFiles) {
                 let stem = path.file_stem().unwrap_or_default().to_string_lossy();
                 let ext = path.extension().or_else(|| Path::new(name).extension()).unwrap_or_default().to_string_lossy();
                 path.with_file_name(image_file_name(&stem, &ext, index, false))
@@ -1182,7 +1192,7 @@ impl SlideApp {
                     encoded = save_bytes(snapshot, "outline").map_err(|e| e.to_string())?;
                     &encoded
                 }
-                SaveSource::Copy | SaveSource::Outline(_) => bytes,
+                SaveSource::Copy | SaveSource::CopyWithFiles | SaveSource::Outline(_) => bytes,
             };
             self.host.files().write(&out, bytes, intent).map_err(|e| e.to_string())?;
         }
