@@ -62,6 +62,14 @@ Windows. The builds are not signed yet; each release says how to open them the f
     exits) as the steps the show plays.
 
   It can also be typeset straight to PDF by the built-in TeX engine.
+- **Export to reveal.js.** File ▸ Export ▸ reveal.js presentation writes one `.html` file that plays
+  offline in any browser, on any system: the slides look as in DeckTeX, clicks reveal what the show
+  reveals, videos play, links work, and your notes are in reveal.js's speaker view.
+- **Detail slides.** Make a slide a detail of the slide above it (its menu, or Slide Show ▸ Detail
+  Slide): in the show → passes the details by and ↓ goes into them, so derivations and backup slides
+  wait in the talk until a question calls for them. A reveal.js export stacks them vertically.
+- **Enlarge in Show.** Mark a figure with Picture Format ▸ Enlarge in Show and a click on it in the
+  show brings it up full screen; the next click goes back.
 - **Online videos.** Insert a video from a link through your own installed `yt-dlp`: choose the
   resolution, take an excerpt, and have `ffmpeg` re-encode it smaller, with progress and cancel.
 - **Presenter view on two displays**: the show on the projector, the presenter view on your screen,
