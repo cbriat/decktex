@@ -70,6 +70,11 @@ Windows. The builds are not signed yet; each release says how to open them the f
   wait in the talk until a question calls for them. A reveal.js export stacks them vertically.
 - **Enlarge in Show.** Mark a figure with Picture Format ▸ Enlarge in Show and a click on it in the
   show brings it up full screen; the next click goes back.
+- **Code boxes.** Insert ▸ Code: code coloured for its language (Python, MATLAB/Octave, Julia, R,
+  C/C++, Rust, JavaScript, shell, LaTeX), with line numbers if you like, and lines highlighted step by
+  step as reveal.js does (`1|3-5|8`), in the show and in every export.
+- **Earlier points fade** as the next one comes (Effect Options ▸ After Animation ▸ Dim to Grey), and
+  `?` in the show lists its keys.
 - **Online videos.** Insert a video from a link through your own installed `yt-dlp`: choose the
   resolution, take an excerpt, and have `ffmpeg` re-encode it smaller, with progress and cancel.
 - **Presenter view on two displays**: the show on the projector, the presenter view on your screen,
