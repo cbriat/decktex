@@ -14,6 +14,10 @@ next one comes, and lists the slide show's keys on `?`.
   paragraph now, and starts when the next point comes, not as soon as a point appears.
 - **`?` in the slide show** lists its keys (F1 too); the next key or click closes the list.
 - **The slide show's grid of all slides** says which main slide a detail slide belongs to.
+- **Fixed:** equations in decks saved from Keynote lost the spaces between their words ("with y*
+  independent of d" ran together); they keep them now.
+- **Changed:** the reveal.js export leaves hidden slides out of the file, as the PDF export does;
+  tick Include hidden slides to keep them (reveal.js then hides them while the talk plays).
 
 Everything else is as in [DeckTeX 0.4.0](https://github.com/cbriat/decktex/releases/tag/decktex-v0.4.0).
 
