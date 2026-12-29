@@ -9,7 +9,8 @@
 //! the slide show plays them. Videos embedded in the deck play in the page, links stay
 //! clickable, speaker notes go to reveal.js's speaker view (S), hidden slides stay hidden, and
 //! transitions become the nearest reveal.js one. A main slide and its detail slides
-//! ([`deckcraft_model::Slide::is_detail`]) are a vertical stack. reveal.js's own arrows show only
+//! ([`deckcraft_model::Slide::is_detail`]) are a vertical stack, and a click on a shape marked to
+//! enlarge ([`deckcraft_model::Shape::enlarges`]) shows it full screen. reveal.js's own arrows show only
 //! in the speaker view, so nothing covers the slides.
 
 use std::collections::HashMap;
@@ -119,6 +120,8 @@ struct Group<'s> {
     runs: Vec<(usize, usize)>,
     /// An embedded video (alone in its group).
     video: Option<&'s MediaItem>,
+    /// A shape a click enlarges (alone in its group): reveal.js shows it full screen.
+    enlarge: bool,
 }
 
 impl<'a> Out<'a> {
@@ -149,9 +152,10 @@ impl<'a> Out<'a> {
                 continue;
             }
             let video = self.embedded_video(s);
+            let enlarge = s.enlarges();
             match groups.last_mut() {
-                Some(g) if video.is_none() && g.video.is_none() && g.runs == runs => g.shapes.push(s),
-                _ => groups.push(Group { shapes: vec![s], runs, video }),
+                Some(g) if video.is_none() && g.video.is_none() && !enlarge && !g.enlarge && g.runs == runs => g.shapes.push(s),
+                _ => groups.push(Group { shapes: vec![s], runs, video, enlarge }),
             }
         }
         let mut attrs = format!(" id=\"s{}\"", i + 1);
@@ -172,7 +176,7 @@ impl<'a> Out<'a> {
         let links = self.links(i, ids);
         // The backdrop with the shapes that never change: one picture, as large as the slide.
         let base = match groups.first() {
-            Some(g) if g.video.is_none() && g.runs == [(0, steps)] => 1,
+            Some(g) if g.video.is_none() && !g.enlarge && g.runs == [(0, steps)] => 1,
             _ => 0,
         };
         let drawn: Vec<ShapeId> = groups.iter().take(base).flat_map(|g| g.shapes.iter().map(|s| s.id)).collect();
@@ -196,6 +200,14 @@ impl<'a> Out<'a> {
             let mine: Vec<ShapeId> = g.shapes.iter().map(|s| s.id).collect();
             let skip: Vec<ShapeId> = shapes.iter().map(|s| s.id).filter(|id| !mine.contains(id)).collect();
             let alt = alt_text(g.shapes.iter().copied());
+            // A shape a click enlarges: reveal.js's lightbox shows a sharper picture of it.
+            let preview = if g.enlarge {
+                deckcraft_render::render_shapes(doc, slide, &mine, 16.0)
+                    .map(|img| format!(" data-preview-image=\"data:image/png;base64,{}\"", base64_encode(&img.to_png())))
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            };
             for &(from, to) in &g.runs {
                 let state = states.get(from).map(|f| f as &dyn Fn(ShapeId) -> ShapeState);
                 let img = deckcraft_render::render_slide_part(
@@ -208,7 +220,7 @@ impl<'a> Out<'a> {
                 if let Some((pic, x, y)) = crop(&img) {
                     let _ = write!(
                         inner,
-                        "<img class=\"dt\" src=\"data:image/png;base64,{}\" style=\"{}\" alt=\"{}\">",
+                        "<img class=\"dt\" src=\"data:image/png;base64,{}\"{preview} style=\"{}\" alt=\"{}\">",
                         base64_encode(&pic.to_png()),
                         self.place(f64::from(x), f64::from(y), f64::from(pic.width), f64::from(pic.height)),
                         escape(&alt)
@@ -535,6 +547,18 @@ mod tests {
             assert!(stack < at && at < close, "slide {n} is in the stack");
         }
         assert!(slides.find("<section id=\"s4\"").unwrap() > close, "slide 4 is a column of its own");
+    }
+
+    #[test]
+    fn a_picture_marked_to_enlarge_opens_full_screen() {
+        let mut s = Session::with_new();
+        let png = deckcraft_render::Image { width: 2, height: 2, pixels: vec![255; 16] }.to_png();
+        let picture = json!({"data": base64_encode(&png), "name": "fig.png", "rect": [100, 100, 200, 150]});
+        s.execute("insert.picture", &picture).unwrap();
+        assert!(!reveal(&s.doc().unwrap().doc, 320).html.contains("data-preview-image=\"data:"), "pictures are not enlarged unless marked");
+        s.execute("shape.enlargeInShow", &json!({"on": true})).unwrap();
+        let html = reveal(&s.doc().unwrap().doc, 320).html;
+        assert_eq!(html.matches("data-preview-image=\"data:image/png;base64,").count(), 1, "the marked picture, with a picture to enlarge");
     }
 
     #[test]

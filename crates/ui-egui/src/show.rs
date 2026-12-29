@@ -658,6 +658,18 @@ impl Show {
         self.zoom_arm = false;
     }
 
+    /// Zoom the show onto `rect` (a shape marked to enlarge, in slide points), filling the screen
+    /// but for a small margin; Esc or the next click returns to the whole slide.
+    pub(crate) fn enlarge(&mut self, rect: deckcraft_geom::Rect, inputs: &ShowZoomInputs<'_>) {
+        if !(rect.width() > 0.0 && rect.height() > 0.0 && rect.width().is_finite() && rect.height().is_finite()) {
+            return;
+        }
+        let r = craft::behavior::kurbo::Rect::new(rect.x0, rect.y0, rect.x1, rect.y1);
+        view_zoom::fit_rect(&mut self.view, r, inputs.size, inputs.pixels_per_point, craft::behavior::kurbo::Vec2::new(24.0, 24.0), inputs.scheme);
+        self.zoomed = true;
+        self.zoom_arm = false;
+    }
+
     fn update_zoomed(&mut self, pixels_per_point: f32, scheme: &craft::behavior::ZoomScheme) {
         self.zoomed = view_zoom::device(&self.view, pixels_per_point) > scheme.hundred * 1.001;
     }

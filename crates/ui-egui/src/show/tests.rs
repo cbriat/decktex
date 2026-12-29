@@ -2389,3 +2389,42 @@ fn arrow_keys_pass_detail_slides_by_and_down_enters_them() {
         assert_eq!(harness.state().show.as_ref().unwrap().state.slide, slide, "after {key:?}");
     }
 }
+
+/// A picture marked Enlarge in Show: a click on it zooms the show onto it, the next click goes
+/// back to the whole slide, and a click elsewhere goes on as usual.
+#[test]
+fn a_click_on_a_picture_marked_to_enlarge_zooms_onto_it() {
+    let mut session = deckcraft_engine::Session::with_new();
+    let png = deckcraft_render::Image { width: 2, height: 2, pixels: vec![255; 16] }.to_png();
+    session
+        .execute("insert.picture", &json!({"data": deckcraft_engine::cmd::base64_encode(&png), "name": "fig.png", "rect": [100, 100, 200, 150]}))
+        .unwrap();
+    assert_eq!(session.execute("shape.enlargeInShow", &json!({})).unwrap()["on"], json!(true));
+    session.execute("slide.new", &json!({})).unwrap();
+    let mut harness =
+        harness_with(session, Services::default(), egui_kittest::Harness::builder().with_size(vec2(1000.0, 700.0)).with_step_dt(0.25), |_| {});
+    harness.state_mut().ui.presenter_view = false;
+    harness.run_steps(3);
+    harness.state_mut().start_show(0, false);
+    harness.run_steps(2);
+    let show = |h: &egui_kittest::Harness<'static, SlideApp>| {
+        let s = h.state().show.as_ref().unwrap();
+        (s.state.slide, s.zoomed)
+    };
+    let screen = |h: &egui_kittest::Harness<'static, SlideApp>, x: f64, y: f64| h.state().show.as_ref().unwrap().view.to_screen(Point::new(x, y));
+    let picture = screen(&harness, 200.0, 175.0);
+    harness.hover_at(picture);
+    harness.run_steps(2);
+    click_at(&mut harness, picture);
+    harness.run_steps(2);
+    assert_eq!(show(&harness), (0, true), "the click zooms onto the picture");
+    click_at(&mut harness, picture);
+    harness.run_steps(2);
+    assert_eq!(show(&harness), (0, false), "the next click goes back to the whole slide");
+    let elsewhere = screen(&harness, 600.0, 450.0);
+    harness.hover_at(elsewhere);
+    harness.run_steps(2);
+    click_at(&mut harness, elsewhere);
+    harness.run_steps(2);
+    assert_eq!(show(&harness).0, 1, "a click elsewhere goes on");
+}

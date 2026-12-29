@@ -458,7 +458,23 @@ impl Default for Shape {
     }
 }
 
+/// The shape tag that makes a click on the shape in the slide show enlarge it ([`Shape::enlarges`]).
+/// A tag, so the mark is kept in PowerPoint files (`p:custDataLst`) as well as in DeckTeX's own.
+pub const ENLARGE_TAG: &str = "DECKTEX_ENLARGE";
+
 impl Shape {
+    /// A click on the shape in the slide show zooms the show onto it, until the next click or Esc,
+    /// in place of going on (a figure seen up close); a reveal.js export enlarges it the same way.
+    pub fn enlarges(&self) -> bool {
+        self.tags.iter().any(|(k, v)| k == ENLARGE_TAG && v != "0")
+    }
+    /// Make a click in the slide show enlarge the shape, or not ([`Shape::enlarges`]).
+    pub fn set_enlarges(&mut self, on: bool) {
+        self.tags.retain(|(k, _)| k != ENLARGE_TAG);
+        if on {
+            self.tags.push((ENLARGE_TAG.to_owned(), "1".to_owned()));
+        }
+    }
     /// A stand-in shape for laying out one table cell's `body`: a table, so the cell's text takes
     /// the master's other-text style as PowerPoint's does.
     pub fn table_cell(body: text::TextBody) -> Shape {

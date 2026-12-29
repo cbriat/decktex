@@ -163,6 +163,15 @@ pub fn specs() -> Vec<CommandSpec> {
             has_selection,
             lock
         ),
+        cmd!(
+            "shape.enlargeInShow",
+            "Enlarge in Slide Show",
+            ["Picture Format", "Size"],
+            None,
+            "{on?: bool (default: toggle), ids?} → {on}: a click on the shape in the slide show zooms the show onto it until the next click or Esc, in place of going on; a reveal.js export enlarges it the same way",
+            has_selection,
+            enlarge_in_show
+        ),
         cmd!("shape.setDefault", "Set as Default Shape", [], None, "{}", has_selection, set_default),
         cmd!(
             "picture.crop",
@@ -387,6 +396,20 @@ fn visible(s: &mut Session, p: &Value) -> Result<Value> {
         sh.hidden = !v.unwrap_or(sh.hidden);
         Ok(())
     })
+}
+
+fn enlarge_in_show(s: &mut Session, p: &Value) -> Result<Value> {
+    let ids = super::targets(s, p)?;
+    let all = {
+        let doc = s.doc()?;
+        !ids.is_empty() && ids.iter().all(|id| doc.shape(*id).is_some_and(|sh| sh.enlarges()))
+    };
+    let on = bool_param(p, "on").unwrap_or(!all);
+    edit_shapes(s, p, "shape.enlargeInShow", |sh| {
+        sh.set_enlarges(on);
+        Ok(())
+    })?;
+    Ok(json!({"on": on}))
 }
 
 /// Lock: a locked object can be selected, formatted and typed in, but not moved, sized, rotated,

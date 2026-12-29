@@ -158,6 +158,8 @@ pub(super) enum Pick {
     Text(Hyperlink),
     /// A shape with an action or a triggered animation.
     Shape,
+    /// A shape that a click enlarges ([`deckcraft_model::Shape::enlarges`]): its box on the slide.
+    Enlarge(deckcraft_geom::Rect),
 }
 
 /// The slide's shapes at the pointer, for [`ShowState::click`].
@@ -242,6 +244,21 @@ pub(super) fn shapes_under_pointer(show: &mut Show, doc: &Presentation, at: Poin
         Some(l) => Some(Pick::Text(l.link.clone())),
         None => show.state.target(doc, tl, &under.shapes, &shown).map(|_| Pick::Shape),
     };
+    // With nothing else to do, a click on a shape marked to enlarge (or in a group so marked)
+    // enlarges it: the topmost shown shape under the pointer, or the group it is in.
+    if under.pick.is_none()
+        && let Some(slide) = doc.slides.get(i)
+    {
+        let mut at = (0..under.shapes.len()).rev().find(|&k| under.shapes[k].under_pointer && under.visible.get(k).copied().unwrap_or(false));
+        for _ in 0..=under.shapes.len() {
+            let Some(k) = at else { break };
+            if slide.shape(under.shapes[k].id).is_some_and(|sh| sh.enlarges()) {
+                under.pick = shapes.get(k).map(|s| Pick::Enlarge(s.rect));
+                break;
+            }
+            at = under.shapes[k].parent;
+        }
+    }
     Some(under)
 }
 

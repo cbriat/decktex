@@ -55,6 +55,12 @@ pub(crate) fn publish(app: &mut SlideApp, states: &mut CommandStates) {
         ("animation.preview", app.anim_preview_active()),
         ("slide.hide", app.session.active().and_then(|st| st.current_slide()).is_some_and(|slide| slide.hidden)),
         ("slide.detail", app.session.active().and_then(|st| st.current_slide()).is_some_and(|slide| slide.is_detail())),
+        (
+            "shape.enlargeInShow",
+            app.session.active().is_some_and(|st| {
+                !st.selection.shapes.is_empty() && st.selection.shapes.iter().all(|id| st.shape(*id).is_some_and(|sh| sh.enlarges()))
+            }),
+        ),
         ("show.presenter", app.ui.presenter_view),
         ("view.ruler", app.ui.ruler),
         ("view.gridlines", app.ui.gridlines),

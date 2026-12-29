@@ -3,7 +3,7 @@ use super::galleries::{apply_line_answer, line_menu, shapes_gallery};
 use crate::{SlideApp, icons::Icon};
 use craft::behavior::{Selection, SelectionChange, keyed};
 use craft::menu::ribbon::{Gallery, GalleryFace, GalleryItem, GalleryMore, RibbonGroup, RibbonRow};
-use craft::ui::buttons::{Arrangement, Button, SplitButton, SplitMenu};
+use craft::ui::buttons::{Arrangement, Button, SplitButton, SplitMenu, ToggleButton};
 use craft::ui::choice::{Checkbox, Radio, RadioGroup};
 use craft::ui::contract::{
     Bind, BodyCx, CollectionEvent, Props as _, Remember as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Trigger,
@@ -226,6 +226,14 @@ pub(crate) fn picture_format(app: &mut SlideApp, row: &mut RibbonRow<'_>) {
                 }
             }
         });
+    });
+    // A click on the picture in the slide show zooms onto it (a figure seen up close).
+    row.group(RibbonGroup::new("picture.show", tl!("Slide Show"), Icon::ZoomGlass.id().into()), |ui| {
+        ToggleButton::command("shape.enlargeInShow")
+            .icon(Icon::ZoomGlass.id())
+            .label(tl!("Enlarge\nin Show"))
+            .arrangement(Arrangement::Stacked)
+            .show(ui);
     });
     size_group(app, row);
 }

@@ -235,6 +235,20 @@ impl CanvasTool for ShowTool<'_> {
                 });
                 cx.set_view(self.show.view);
             }
+        } else if let Some(Pick::Enlarge(rect)) = self.under.as_ref().and_then(|under| under.pick.clone()) {
+            // A figure seen up close: the show zooms onto it; the next click or Esc goes back.
+            if let Some(space) = cx.space() {
+                let scheme = space.zoom_scheme();
+                self.show.enlarge(
+                    rect,
+                    &ShowZoomInputs {
+                        size: Size::new(self.doc.slide_size.width, self.doc.slide_size.height),
+                        pixels_per_point: space.pixels_per_point,
+                        scheme: &scheme,
+                    },
+                );
+                cx.set_view(self.show.view);
+            }
         } else if self.show.ended {
             self.out.keep = false;
         } else if self.show.blank.is_some() {
@@ -304,7 +318,9 @@ impl CanvasTool for ShowTool<'_> {
             CursorIcon::Crosshair
         } else if self.show.laser {
             CursorIcon::None
-        } else if self.under.as_ref().is_some_and(|under| under.pick.is_some()) {
+        } else if self.under.as_ref().is_some_and(|under| matches!(under.pick, Some(Pick::Enlarge(_)))) && !self.show.zoomed {
+            CursorIcon::ZoomIn
+        } else if self.under.as_ref().is_some_and(|under| under.pick.as_ref().is_some_and(|pick| !matches!(pick, Pick::Enlarge(_)))) {
             CursorIcon::PointingHand
         } else {
             CursorIcon::Default
