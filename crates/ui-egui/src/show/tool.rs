@@ -23,6 +23,8 @@ craft::ui::words! {
         rehearse: plain = "Slide {slide}   Total {total}";
         /// The pointer tool's accessible name.
         tool: plain = "Slide show";
+        /// The list of the show's keys (`?`).
+        help: plain = "Keys in the slide show\n\nNext: Space, ↓, Page Down, N or a click\nPrevious: ↑, Page Up, P or Backspace\nNext main slide, past detail slides: →\nBack to the main slide: ←\nFirst or last slide: Home or End\nGo to a slide: its number, then Enter\nAll slides: G\nZoom: Z, then click the slide (Esc to go back)\nPen: Cmd/Ctrl+P   Laser: Cmd/Ctrl+L   Arrow: Cmd/Ctrl+A   Erase ink: E\nBlack or white screen: B or W\nPresenter timer: T pauses, R resets\nEnd the show: Esc\n\nThis list: ? (any key closes it)";
     }
 }
 
@@ -199,7 +201,10 @@ impl CanvasTool for ShowTool<'_> {
         self.hit(pointer, cx);
         // Canvas controls own their initiating presses before the background tool. Media shape
         // clicks are independent of the visibility of their playback controls.
-        if self.on_slide()
+        if self.show.help {
+            // The list of keys is up: a click closes it.
+            self.show.help = false;
+        } else if self.on_slide()
             && let Some((id, _)) = media_hit(self.doc, self.show, at)
         {
             self.show.media_cues.push((id, "pause".into()));
@@ -358,6 +363,9 @@ impl CanvasTool for ShowTool<'_> {
         if self.show.zoom_arm && !self.show.grid {
             hint(draw, cx, words.zoom.as_str(), HintPlace::Top);
         }
+        if self.show.help && !self.show.grid {
+            hint(draw, cx, words.help.as_str(), HintPlace::Center);
+        }
         if !self.show.goto.is_empty() {
             hint(draw, cx, &format!("{} {}", words.goto.as_str(), self.show.goto), HintPlace::LowerStart(self.picture_rect(cx)));
         }
@@ -419,6 +427,8 @@ enum HintPlace {
     TopStart,
     /// At the lower start corner of the picture.
     LowerStart(Rect),
+    /// In the middle of the canvas.
+    Center,
 }
 
 /// Paints `text` on the over-picture pill at `place`.
@@ -430,7 +440,7 @@ fn hint(draw: &Draw<'_>, cx: &ToolContext<'_>, text: &str, place: HintPlace) {
     let run = TextRun::new(text).role(TypeRole::BodyLarge).align(align).wrap(Wrap::Wrap).color(style.ink(Ink::OnDark));
     let room = match place {
         HintPlace::LowerStart(picture) => picture,
-        HintPlace::Top | HintPlace::TopStart => cx.rect,
+        HintPlace::Top | HintPlace::TopStart | HintPlace::Center => cx.rect,
     }
     .shrink(gap);
     let layout = draw.layout(&run, (room.width() - 2.0 * pad).max(0.0));
@@ -439,6 +449,7 @@ fn hint(draw: &Draw<'_>, cx: &ToolContext<'_>, text: &str, place: HintPlace) {
         HintPlace::Top => pos2(room.center().x - size.x / 2.0, room.top()),
         HintPlace::TopStart => room.min,
         HintPlace::LowerStart(_) => pos2(room.left(), room.bottom() - size.y),
+        HintPlace::Center => room.center() - size / 2.0,
     };
     let rect = Rect::from_min_size(min, size);
     draw.surface_look(rect, &style.over_picture_surface(), &StateSet::default());

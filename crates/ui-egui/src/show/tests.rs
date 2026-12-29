@@ -2428,3 +2428,24 @@ fn a_click_on_a_picture_marked_to_enlarge_zooms_onto_it() {
     harness.run_steps(2);
     assert_eq!(show(&harness).0, 1, "a click elsewhere goes on");
 }
+
+/// `?` in the show lists its keys; the next key closes the list and does nothing else.
+#[test]
+fn question_mark_lists_the_show_keys() {
+    let mut session = deckcraft_engine::Session::with_new();
+    session.execute("slide.new", &json!({})).unwrap();
+    let mut harness =
+        harness_with(session, Services::default(), egui_kittest::Harness::builder().with_size(vec2(1000.0, 700.0)).with_step_dt(0.25), |_| {});
+    harness.state_mut().ui.presenter_view = false;
+    harness.run_steps(3);
+    harness.state_mut().start_show(0, false);
+    harness.run_steps(2);
+    harness.key_press(egui::Key::Questionmark);
+    harness.run_steps(2);
+    assert!(harness.state().show.as_ref().unwrap().help, "the list is up");
+    harness.key_press(egui::Key::Space);
+    harness.run_steps(2);
+    let show = harness.state().show.as_ref().unwrap();
+    assert!(!show.help, "the key closed it");
+    assert_eq!(show.state.slide, 0, "and did not go on");
+}

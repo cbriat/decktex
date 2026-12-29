@@ -68,6 +68,9 @@ pub(crate) enum ShowCommands {
     /// Erase this slide's ink.
     #[command(label = "Erase ink", default = "E")]
     EraseInk,
+    /// Show or hide the list of the show's keys.
+    #[command(label = "Keys", default = "?", default = "Shift+/", default = "F1")]
+    Help,
     /// Open or close this window's slide grid.
     #[command(label = "All slides", default = "G")]
     Grid,
@@ -156,8 +159,17 @@ pub(crate) fn run_command(
         type_digit(show, digit, now);
         return true;
     }
+    // The list of keys is up: Esc or ? closes it, and so does any other key, which then does nothing.
+    if show.help {
+        show.help = false;
+        return true;
+    }
     let mut keep = true;
     let action = match command {
+        Help => {
+            show.help = true;
+            None
+        }
         Next => {
             if show.ended {
                 keep = false;

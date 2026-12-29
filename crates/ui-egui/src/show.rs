@@ -75,6 +75,8 @@ pub struct Show {
     pub presenter_grid: bool,
     /// The next click on the slide zooms in there.
     pub zoom_arm: bool,
+    /// The list of the show's keys is up (`?`); any key or click closes it.
+    pub help: bool,
     pen: bool,
     /// A dot that follows the pointer and leaves no ink (`Cmd/Ctrl+L`).
     laser: bool,
@@ -237,6 +239,7 @@ impl Show {
             grid: false,
             presenter_grid: false,
             zoom_arm: false,
+            help: false,
             pen: false,
             laser: false,
             strokes: vec![],
