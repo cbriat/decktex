@@ -17,6 +17,7 @@ pub mod latex;
 
 pub mod block;
 pub mod cite;
+pub mod code;
 pub mod footnote;
 pub mod media;
 pub mod merge;
@@ -184,6 +185,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(overlay::specs());
         v.extend(cite::specs());
         v.extend(block::specs());
+        v.extend(code::specs());
         v.extend(footnote::specs());
         v.extend(outline::specs());
         v.extend(navigation::specs());

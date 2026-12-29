@@ -171,6 +171,11 @@ impl Writer<'_> {
     fn alert(&self, shape: deckcraft_model::ShapeId, para: Option<usize>) -> Option<String> {
         self.plan.alerts.iter().find(|i| i.shape == shape && i.paragraph == para).map(|i| ranges(&i.ranges))
     }
+
+    /// The steps a dimmed code line ([`deckcraft_model::overlay::CODE_STEPS_TAG`]) shows fully on.
+    fn undimmed(&self, shape: deckcraft_model::ShapeId, para: Option<usize>) -> Option<String> {
+        self.plan.dims.iter().find(|i| i.shape == shape && i.paragraph == para).map(|i| ranges(&i.ranges))
+    }
 }
 
 /// The steps of slide `i` as beamer writes them: for each shape and paragraph that does not show
@@ -209,6 +214,11 @@ fn steps_plan(doc: &Presentation, i: usize) -> OverlayPlan {
                 }
                 if ps.iter().any(|s| s.collapse) {
                     plan.collapsing.push((shape.id, p));
+                }
+                // A code line dimmed on some steps: the steps it shows fully on.
+                let full: Vec<bool> = ps.iter().map(|s| s.opacity > 0.99).collect();
+                if ps.iter().any(|s| s.visible && s.opacity < 0.99 && s.opacity > 0.01) {
+                    plan.dims.push(Planned { shape: shape.id, paragraph: Some(p), ranges: step_ranges(&full) });
                 }
             }
             if let ShapeKind::Group { children, .. } = &shape.kind {
@@ -1278,6 +1288,7 @@ fn text_tex(w: &Writer, ctx: &Ctx, shape: &Shape, body: &TextBody, lines: Option
             Some(Align::Justify | Align::JustLow | Align::Distributed | Align::ThaiDistributed) => "",
             Some(Align::Left) | None => "\\raggedright ",
         };
+        let text = dimmed_line(w, shape.id, pi, text);
         if list.is_some() {
             // An item's steps go on `\item<…>` (an \only around its text when it takes no room).
             let item_spec = if only { None } else { steps.clone() };
@@ -1299,6 +1310,16 @@ fn text_tex(w: &Writer, ctx: &Ctx, shape: &Shape, body: &TextBody, lines: Option
         let _ = writeln!(out, "\\end{{{env}}}");
     }
     out
+}
+
+/// A code line dimmed on some steps ([`deckcraft_model::overlay::CODE_STEPS_TAG`]): covered (shown
+/// faint, as beamer's transparent covering draws it) on those steps; the covering style is set for
+/// this line alone.
+fn dimmed_line(w: &Writer, shape: deckcraft_model::ShapeId, pi: usize, text: String) -> String {
+    match w.undimmed(shape, Some(pi)) {
+        Some(on) => format!("{{\\setbeamercovered{{transparent=70}}\\uncover{}{{{text}}}}}", spec(&on)),
+        None => text,
+    }
 }
 
 /// An item's label: the paragraph's own marker character drawn as the slide draws it (`ink`),
@@ -1389,6 +1410,8 @@ fn runs_tex(w: &Writer, ctx: &Ctx, shape: &Shape, p: &Paragraph, para_size: f64,
                 let props = resolve::run(ctx, shape, p, &r.props);
                 let mut s = match &r.kind {
                     RunKind::Field { field } => field_tex(w.doc, field).unwrap_or_else(|| escape(text)),
+                    // Code keeps every space, its indentation included (TeX would fold them).
+                    _ if super::code::language_of(shape).is_some() => escape(text).replace(' ', "\\ "),
                     _ => escape(text),
                 };
                 if props.bold == Some(true) {

@@ -19,6 +19,7 @@ mod chart_data;
 mod choice_forms;
 mod cite;
 mod closing;
+mod code;
 mod columns;
 mod custom_shows;
 mod date_time;
@@ -188,6 +189,7 @@ pub(crate) const FORMS: &[(&str, FormSpec)] = &[
     ("language", FormSpec::new(language::open, language::finish, true)),
     ("cite", FormSpec::new(cite::open, cite::finish, true)),
     ("footnote", FormSpec::new(footnote::open, footnote::finish, true)),
+    ("code", FormSpec::new(code::open, code::finish, true)),
     ("dateTime", FormSpec::new(date_time::open, date_time::finish, true)),
     ("replaceFonts", FormSpec::new(replace_fonts::open, replace_fonts::finish, true)),
     ("symbol", FormSpec { action: Some(symbol::action), ..FormSpec::new(symbol::open, symbol::finish, false) }),

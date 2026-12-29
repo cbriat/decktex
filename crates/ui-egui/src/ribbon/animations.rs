@@ -124,6 +124,18 @@ pub(crate) fn animations(app: &mut SlideApp, row: &mut RibbonRow<'_>) {
                         let _ = app.run("animation.options", json!({"textBuild": id}));
                     }
                 }
+                // After the effect: earlier points can fade to grey as the next one comes.
+                let _ = craft::ui::display::Divider::horizontal().show(ui);
+                MenuItem::heading(tl!("After Animation")).show(ui);
+                let after = cur.as_ref().and_then(|c| c.after.clone()).unwrap_or_default();
+                for (value, label) in
+                    [("none", "Don't Dim"), ("A0A0A0", "Dim to Grey"), ("hide", "Hide After Animation"), ("hideOnNextClick", "Hide on Next Click")]
+                {
+                    let on = if value == "none" { after.is_empty() } else { after.eq_ignore_ascii_case(value) };
+                    if MenuItem::new(tl!(label)).radio_mark(on).show(ui).ran {
+                        let _ = app.run("animation.options", json!({"after": value}));
+                    }
+                }
             });
         });
     });

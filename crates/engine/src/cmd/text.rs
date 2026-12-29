@@ -251,6 +251,20 @@ fn edit(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn exit(s: &mut Session, p: &Value) -> Result<Value> {
+    // A code box typed in: its code is coloured afresh, in the same edit as the typing.
+    let code = s
+        .doc()
+        .ok()
+        .and_then(|st| st.selection.text.as_ref().filter(|t| !t.notes && t.cell.is_none()).map(|t| t.shape))
+        .filter(|id| s.doc().ok().and_then(|st| st.shape(*id)).is_some_and(|sh| super::code::language_of(sh).is_some()));
+    if let Some(id) = code {
+        s.edit(|doc, sel| {
+            if let Some(sh) = crate::shapes_mut(doc, sel).and_then(|shapes| deckcraft_model::find_shape_mut(shapes, id)) {
+                super::code::rehighlight(sh);
+            }
+            Ok(())
+        })?;
+    }
     s.finish_text_edit_session(false)?;
     editing::exit(s, p)
 }

@@ -46,7 +46,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Effect Options",
             ["Animations", "Animation"],
             None,
-            "{option?, textBuild?: asOne|byParagraph|byWord|byLetter, path?: [[x,y],…] or OOXML string, closed?: bool, index?}",
+            "{option?, textBuild?: asOne|byParagraph|byWord|byLetter, path?: [[x,y],…] or OOXML string, closed?: bool, after?: none|hide|hideOnNextClick|#RRGGBB (dim to that colour once the next effect plays: earlier points fade as the next comes), index?}",
             has_slide,
             options
         ),
@@ -452,7 +452,20 @@ fn options(s: &mut Session, p: &Value) -> Result<Value> {
         })
         .transpose()?;
     let path = path_param(p, slide_extent(s)?)?;
+    // After animation: nothing, hide, hide on the next click, or dim to a colour (`#RRGGBB`).
+    let after = match p.get("after").filter(|v| !v.is_null()) {
+        None => None,
+        Some(v) => Some(match v.as_str().map(str::trim) {
+            Some("none" | "") => None,
+            Some(k @ ("hide" | "hideOnNextClick")) => Some(k.to_owned()),
+            Some(c) if deckcraft_color::Rgba::from_hex(c.trim_start_matches('#')).is_some() => Some(c.trim_start_matches('#').to_ascii_uppercase()),
+            _ => return Err(bad("animation.options", format!("`after` must be none, hide, hideOnNextClick or a colour #RRGGBB, not {v}"))),
+        }),
+    };
     each_target(s, p, |a| {
+        if let Some(after) = &after {
+            a.after.clone_from(after);
+        }
         if let (Some(path), AnimClass::Path) = (&path, a.class) {
             a.path = Some(path.clone());
         }
@@ -562,6 +575,26 @@ fn painter_apply(s: &mut Session, p: &Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::resolve_option;
+
+    /// Effect Options ▸ After Animation ▸ Dim to Grey: points built one by one, each fading to grey
+    /// once the next comes.
+    #[test]
+    fn earlier_points_dim_as_the_next_comes() {
+        let mut s = Session::with_new();
+        s.execute("insert.textBox", &json!({"rect": [40, 100, 400, 120], "text": "First\nSecond\nThird"})).unwrap();
+        s.execute("animation.add", &json!({"effect": "appear"})).unwrap();
+        s.execute("animation.options", &json!({"textBuild": "byParagraph", "after": "#A0A0A0"})).unwrap();
+        assert!(s.execute("animation.options", &json!({"after": "purple-ish"})).is_err(), "a colour or a keyword");
+        let st = s.doc().unwrap();
+        let (doc, i) = (st.doc.clone(), st.selection.slide);
+        let id = st.selection.shapes[0];
+        let ink =
+            |step: usize, p: usize| deckcraft_render::step_states(&doc, i, step)(id).paras.iter().find(|(q, _)| *q == p).and_then(|(_, ps)| ps.ink);
+        assert!(ink(2, 0).is_some() && ink(2, 1).is_none(), "after the second point, the first is grey and the second is not");
+        assert!(ink(3, 1).is_some() && ink(3, 2).is_none());
+        s.execute("animation.options", &json!({"after": "none"})).unwrap();
+        assert!(s.doc().unwrap().doc.slides[i].animations.iter().all(|a| a.after.is_none()));
+    }
 
     #[test]
     fn direction_words_resolve_to_codes() {

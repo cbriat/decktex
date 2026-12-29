@@ -283,6 +283,12 @@ pub(crate) fn insert(app: &mut SlideApp, row: &mut RibbonRow<'_>) {
     });
     row.group(RibbonGroup::new("text", tl!("Text"), Icon::TextBox.id().into()), |ui| {
         Button::command("insert.textBox").icon(Icon::TextBox.id()).arrangement(Arrangement::Stacked).show(ui);
+        // Code boxes: source code coloured for its language, its lines highlighted step by step.
+        let code = Button::new(tl!("Code")).icon(Icon::Macros.id()).arrangement(Arrangement::Stacked).show(ui);
+        Menu::new("Code").opened_by(&code.response, Trigger::Click).show(ui, |ui, _| {
+            MenuItem::command(CommandRef::with_params("app.dialog", json!({"id": "code"}))).label(tl!("New Code Box…")).show(ui);
+            MenuItem::command(CommandRef::with_params("app.dialog", json!({"id": "code", "edit": true}))).label(tl!("Code Options…")).show(ui);
+        });
         Button::command(CommandRef::with_params("app.dialog", json!({"id": "headerFooter"})))
             .label(crate::i18n::t_flat("Header & Footer"))
             .icon(Icon::HeaderFooter.id())

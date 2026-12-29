@@ -109,6 +109,8 @@ pub struct Timeline {
     index: Arc<TimelineIndex>,
     /// Overlay alerts (shape, paragraph, steps) and the overlay step after each click.
     alerts: Arc<Vec<deckcraft_model::overlay::Planned>>,
+    /// Code lines dimmed by their box's line highlights (shape, paragraph, steps).
+    dims: Arc<Vec<deckcraft_model::overlay::Planned>>,
     click_steps: Arc<Vec<u32>>,
     /// Paragraphs that take no room while hidden (`\only`).
     collapsing: Arc<Vec<(ShapeId, usize)>>,
@@ -203,6 +205,7 @@ impl Timeline {
                 let mut tl = Timeline::new(&played, slide_w, slide_h);
                 let plan = deckcraft_model::overlay::plan(slide);
                 tl.alerts = Arc::new(plan.alerts);
+                tl.dims = Arc::new(plan.dims);
                 tl.collapsing = Arc::new(plan.collapsing);
                 tl.click_steps = Arc::new(deckcraft_model::overlay::click_steps(slide));
                 tl
@@ -490,11 +493,20 @@ impl Timeline {
         self.alerts.iter().any(|a| a.shape == shape && a.paragraph == para && deckcraft_model::overlay::shown_on(&a.ranges, at))
     }
 
+    /// Is code line (shape, paragraph) dimmed once `step` clicks have played?
+    fn dimmed(&self, shape: ShapeId, para: Option<usize>, step: usize) -> bool {
+        if self.dims.is_empty() {
+            return false;
+        }
+        let Some(at) = self.click_steps.get(step).or_else(|| self.click_steps.last()).copied() else { return false };
+        self.dims.iter().any(|a| a.shape == shape && a.paragraph == para && deckcraft_model::overlay::shown_on(&a.ranges, at))
+    }
+
     /// Paragraph indices of `shape` animated separately (by-paragraph builds) or alerted.
     pub fn paragraph_targets(&self, shape: ShapeId) -> Vec<usize> {
         let mine = self.index.by_shape.get(&shape).map_or(&[][..], Vec::as_slice);
         let mut v: Vec<usize> = mine.iter().filter_map(|&i| self.effects.get(i)).filter_map(|e| e.timing.paragraph).collect();
-        v.extend(self.alerts.iter().filter(|a| a.shape == shape).filter_map(|a| a.paragraph));
+        v.extend(self.alerts.iter().chain(self.dims.iter()).filter(|a| a.shape == shape).filter_map(|a| a.paragraph));
         let owners: HashSet<usize> = v.iter().copied().collect();
         if let Some(groups) = self.index.groups_by_shape.get(&shape) {
             v.extend(groups.iter().filter(|(_, owner)| owners.contains(owner)).map(|(member, _)| *member));
@@ -536,6 +548,7 @@ impl Timeline {
         stamps: &[StepStamp],
     ) -> AnimState {
         let alerted = self.alerted(shape, para, step);
+        let dimmed = self.dimmed(shape, para, step);
         let asked = para;
         let para = para.map(|p| self.index.owner.get(&(shape, p)).copied().unwrap_or(p));
         let mine = self.index.by_target.get(&(shape, para)).map_or(&[][..], Vec::as_slice);
@@ -586,7 +599,14 @@ impl Timeline {
                     match e.after {
                         After::Hide => st.visible = false,
                         After::HideOnNextClick if pstep > e.timing.step => st.visible = false,
-                        After::Dim(c) if pstep > e.timing.step => st.tint = Some(c),
+                        // Dimmed: its text takes the colour (a paragraph built on its own has only
+                        // text), and a shape's fill too.
+                        // (When the next step starts, not as soon as its own one ends: the point
+                        // just shown stays bright until the next one comes.)
+                        After::Dim(c) if pstep > e.timing.step + 1 || (pstep == e.timing.step + 1 && pt > 0.0) => {
+                            st.tint = Some(c);
+                            st.ink = Some(c);
+                        }
                         _ => {}
                     }
                 }
@@ -595,6 +615,9 @@ impl Timeline {
         if alerted {
             let [r, g, b] = deckcraft_model::overlay::ALERT_RGB;
             st.ink = Some(Rgba::rgb(r, g, b));
+        }
+        if dimmed {
+            st.opacity *= deckcraft_model::overlay::DIM_OPACITY;
         }
         if !st.visible && asked.is_some_and(|p| self.collapsing.contains(&(shape, p))) {
             st.collapse = true;

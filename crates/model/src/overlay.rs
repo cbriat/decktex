@@ -185,6 +185,64 @@ pub struct OverlayPlan {
     pub alerts: Vec<Planned>,
     /// Paragraphs that take no room while hidden (`\only`).
     pub collapsing: Vec<(ShapeId, usize)>,
+    /// Code lines dimmed, and on which steps ([`CODE_STEPS_TAG`]).
+    pub dims: Vec<Planned>,
+}
+
+/// The tag of a code box's line highlights, written as reveal.js writes them: `1|3-5|8` highlights
+/// line 1 when the slide appears, lines 3 to 5 at the next step and line 8 at the one after; the
+/// other lines are dimmed meanwhile, and the last highlight stays. An entry `*` (or empty)
+/// highlights the whole box.
+pub const CODE_STEPS_TAG: &str = "DECKTEX_CODE_STEPS";
+
+/// How opaque a dimmed code line is.
+pub const DIM_OPACITY: f64 = 0.3;
+
+/// The entries of a code-steps specification ([`CODE_STEPS_TAG`]): each the line ranges it
+/// highlights (1-based, inclusive), `None` for one that highlights every line.
+pub fn code_steps(spec: &str) -> Vec<Option<Vec<(u32, u32)>>> {
+    if spec.trim().is_empty() {
+        return Vec::new();
+    }
+    spec.split('|')
+        .map(|entry| {
+            let entry = entry.trim();
+            if entry.is_empty() || entry == "*" {
+                return None;
+            }
+            let lines: Vec<(u32, u32)> = entry
+                .split(',')
+                .filter_map(|part| {
+                    let part = part.trim();
+                    match part.split_once('-') {
+                        Some((a, b)) => Some((a.trim().parse().ok()?, b.trim().parse().ok()?)),
+                        None => part.parse().ok().map(|n| (n, n)),
+                    }
+                })
+                .collect();
+            (!lines.is_empty()).then_some(lines)
+        })
+        .take(500)
+        .collect()
+}
+
+/// The steps on which line `line` (1-based) of a code box with highlights `entries` is dimmed.
+fn dimmed_steps(entries: &[Option<Vec<(u32, u32)>>], line: u32) -> Vec<Range> {
+    let last = entries.len();
+    let mut out: Vec<Range> = Vec::new();
+    for (j, entry) in entries.iter().enumerate() {
+        let dim = entry.as_ref().is_some_and(|lines| !lines.iter().any(|(a, b)| (*a..=*b).contains(&line)));
+        if !dim {
+            continue;
+        }
+        let step = j as u32 + 1;
+        let to = if j + 1 == last { None } else { Some(step) };
+        match out.last_mut() {
+            Some(r) if r.to == Some(step - 1) => r.to = to,
+            _ => out.push(Range { from: step, to }),
+        }
+    }
+    out
 }
 
 /// The overlay steps of `slide`.
@@ -196,6 +254,7 @@ pub fn plan(slide: &Slide) -> OverlayPlan {
     let mut items = Vec::new();
     let mut alerts = Vec::new();
     let mut collapsing = Vec::new();
+    let mut dims = Vec::new();
     let push = |items: &mut Vec<Planned>, most: &mut u32, shape: ShapeId, paragraph: Option<usize>, ranges: Vec<Range>| {
         for r in &ranges {
             *most = (*most).max(r.from).max(r.to.unwrap_or(0));
@@ -261,8 +320,16 @@ pub fn plan(slide: &Slide) -> OverlayPlan {
                 push(&mut alerts, &mut most, shape.id, Some(i), ranges);
             }
         }
+        // A code box's line highlights: its other lines dimmed, step by step.
+        if let Some((_, spec)) = shape.tags.iter().find(|(k, _)| k == CODE_STEPS_TAG) {
+            let entries = code_steps(spec);
+            most = most.max(entries.len() as u32);
+            for i in 0..text.paragraphs.len() {
+                push(&mut dims, &mut most, shape.id, Some(i), dimmed_steps(&entries, i as u32 + 1));
+            }
+        }
     }
-    OverlayPlan { steps: most, items, alerts, collapsing }
+    OverlayPlan { steps: most, items, alerts, collapsing, dims }
 }
 
 /// Does anything on `slide` carry an overlay mark?
@@ -270,12 +337,13 @@ pub fn has_overlays(slide: &Slide) -> bool {
     slide.shapes.iter().any(|s| {
         s.overlay.as_ref().is_some_and(|o| !o.is_empty())
             || s.text.as_ref().is_some_and(|t| t.paragraphs.iter().any(|p| p.overlay.as_ref().is_some_and(|o| !o.is_empty())))
+            || s.tags.iter().any(|(k, v)| k == CODE_STEPS_TAG && !v.trim().is_empty())
     })
 }
 
 /// Does anything shown or alerted change from `step` to the next?
 fn changes(plan: &OverlayPlan, step: u32) -> bool {
-    plan.items.iter().chain(&plan.alerts).any(|i| shown_on(&i.ranges, step) != shown_on(&i.ranges, step + 1))
+    plan.items.iter().chain(&plan.alerts).chain(&plan.dims).any(|i| shown_on(&i.ranges, step) != shown_on(&i.ranges, step + 1))
 }
 
 /// The step the slide shows after each number of clicks: `[1, …]`, one entry a click (steps that
@@ -319,7 +387,7 @@ pub fn overlay_animations(slide: &Slide) -> Vec<Animation> {
             first = false;
         }
         if out.len() == before
-            && let Some(item) = plan.alerts.iter().find(|i| shown_on(&i.ranges, step) != shown_on(&i.ranges, step + 1))
+            && let Some(item) = plan.alerts.iter().chain(&plan.dims).find(|i| shown_on(&i.ranges, step) != shown_on(&i.ranges, step + 1))
         {
             out.push(Animation {
                 shape: item.shape,

@@ -315,3 +315,23 @@ fn export_dialog_writes_a_reveal_js_presentation() {
     let html = String::from_utf8(files.file(&written[0]).unwrap()).unwrap();
     assert!(html.contains("Reveal.initialize(") && html.contains("<section"));
 }
+
+/// Insert ▸ Code: the dialog's language, code and line highlights make a code box.
+#[test]
+fn the_code_dialog_inserts_a_code_box() {
+    let files = Arc::new(ScriptedFiles::new());
+    let mut h = export_harness(deckcraft_engine::Session::with_new(), files);
+    h.run_steps(2);
+    h.state_mut().run("app.dialog", json!({"id": "code"})).unwrap();
+    h.run_steps(2);
+    for (field, value) in [("language", json!("matlab")), ("code", json!("x = A \\ b;\ny = x'")), ("steps", json!("1|2"))] {
+        dialog_method(&mut h, "ui.dialog.set", json!({"dialog": "top", "field": field, "value": value})).unwrap();
+    }
+    dialog_method(&mut h, "ui.dialog.confirm", json!({"dialog": "top"})).unwrap();
+    h.run_steps(4);
+    let state = h.state().session.active().unwrap();
+    let shape = state.current_slide().unwrap().shapes.iter().find(|s| deckcraft_engine::cmd::code::language_of(s).is_some()).expect("a code box");
+    assert_eq!(deckcraft_engine::cmd::code::language_of(shape), Some("matlab"));
+    assert_eq!(shape.text.as_ref().map(|t| t.paragraphs.len()), Some(2), "a paragraph a line");
+    assert!(shape.tags.iter().any(|(k, v)| k == deckcraft_model::overlay::CODE_STEPS_TAG && v == "1|2"));
+}
