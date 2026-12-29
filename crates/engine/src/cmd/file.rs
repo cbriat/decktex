@@ -46,7 +46,7 @@ pub fn specs() -> Vec<CommandSpec> {
         cmd!(noundo "file.saveAs", "Save As…", ["File"], Some("Cmd+Shift+S"), "{path, format?: deckcraft|pptx|potx|ppsx}", has_doc, save_as),
         cmd!(noundo "file.saveTemplate", "Save as Template…", ["File"], None, "{path}", has_doc, save_as),
         cmd!(query "file.saveBytes", "Save to Data", [], None, "{format?: deckcraft|pptx|potx|ppsx|outline|txt|rtf|pdf|gif} → {data: base64}", has_doc, save_bytes_cmd),
-        cmd!(noundo "file.export", "Export…", ["File"], None, "{path, format?: png|jpeg|pptx|deckcraft|outline|txt|rtf|pdf|gif|tex (a beamer document and its pictures beside it)|texpdf (PDF typeset by TeX from that document)|html (a reveal.js presentation in one file, to play in a browser) (else by path), slide?: index, all?: bool, scale?: px per pt, layout?: slides|notes|handouts (pdf), perPage?: 1|2|3|4|6|9, paper?: letter|a4|legal|a3 (pdf), orientation?: portrait|landscape (pdf), dpi?, slides?: [index]|range (\"1-3,5\"), includeHidden?, textLayer?, frame?, steps?: bool (pdf slides: a page per click step, as beamer pages its overlays), transparentBackground?: bool (png: leave the slide background out), width?: px 16-3840|small|medium|large|extraLarge (gif; html: the slide pictures' width in px, 320-7680, 2560), secondsPerSlide?: 0.1-600 (gif; 5), loop?: bool (gif; true: forever)} → {path, bytes} or {files} (png, jpeg; files carry the format's extension when path has none); gif adds frames, width, height, secondsPerSlide", has_doc, export),
+        cmd!(noundo "file.export", "Export…", ["File"], None, "{path, format?: png|jpeg|pptx|deckcraft|outline|txt|rtf|pdf|gif|tex (a beamer document and its pictures beside it)|texpdf (PDF typeset by TeX from that document)|html (a reveal.js presentation in one file, to play in a browser; hidden slides left out unless includeHidden) (else by path), slide?: index, all?: bool, scale?: px per pt, layout?: slides|notes|handouts (pdf), perPage?: 1|2|3|4|6|9, paper?: letter|a4|legal|a3 (pdf), orientation?: portrait|landscape (pdf), dpi?, slides?: [index]|range (\"1-3,5\"), includeHidden?, textLayer?, frame?, steps?: bool (pdf slides: a page per click step, as beamer pages its overlays), transparentBackground?: bool (png: leave the slide background out), width?: px 16-3840|small|medium|large|extraLarge (gif; html: the slide pictures' width in px, 320-7680, 2560), secondsPerSlide?: 0.1-600 (gif; 5), loop?: bool (gif; true: forever)} → {path, bytes} or {files} (png, jpeg; files carry the format's extension when path has none); gif adds frames, width, height, secondsPerSlide", has_doc, export),
         cmd!(
             query "file.info",
             "Info",
@@ -749,7 +749,7 @@ pub fn tex_files(doc: &Presentation, stem: &str) -> Vec<(String, Vec<u8>)> {
 pub fn reveal_bytes(doc: &Presentation, p: &Value) -> Vec<u8> {
     settle_latex(doc);
     let width = p.get("width").and_then(Value::as_u64).map_or(super::revealexport::DEFAULT_WIDTH, |w| w.clamp(320, 7680) as u32);
-    super::revealexport::reveal(doc, width).html.into_bytes()
+    super::revealexport::reveal(doc, width, p.get("includeHidden").and_then(Value::as_bool).unwrap_or(false)).html.into_bytes()
 }
 
 /// The presentation's beamer document typeset by TeX, as PDF.
@@ -1084,7 +1084,7 @@ fn export(s: &mut Session, p: &Value) -> Result<Value> {
         }
         "html" => {
             let width = opt_usize_param(p, "width", "file.export")?.map_or(super::revealexport::DEFAULT_WIDTH, |w| w.clamp(320, 7680) as u32);
-            let out = super::revealexport::reveal(&st.doc, width);
+            let out = super::revealexport::reveal(&st.doc, width, bool_or(p, "includeHidden", false));
             write_file(&path, out.html.as_bytes())?;
             Ok(json!({"path": path, "bytes": out.html.len(), "notes": out.notes}))
         }

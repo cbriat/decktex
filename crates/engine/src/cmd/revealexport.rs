@@ -47,24 +47,30 @@ pub struct RevealExport {
     pub notes: Vec<String>,
 }
 
-/// `doc` as one reveal.js HTML file whose slide pictures are `width` pixels wide.
-pub fn reveal(doc: &Presentation, width: u32) -> RevealExport {
+/// `doc` as one reveal.js HTML file whose slide pictures are `width` pixels wide. Hidden slides are
+/// left out of the file, as the PDF export leaves them out, unless `include_hidden` (then reveal.js
+/// keeps them hidden while the presentation plays).
+pub fn reveal(doc: &Presentation, width: u32, include_hidden: bool) -> RevealExport {
     let sw = finite_or(doc.slide_size.width, 960.0);
     let sh = finite_or(doc.slide_size.height, 540.0);
     let scale = f64::from(width.clamp(320, 7680)) / sw;
     let (w, h) = ((sw * CSS_PX).round(), (sh * CSS_PX).round());
     let mut out = Out { doc, scale, notes: Vec::new() };
-    let ids: HashMap<deckcraft_model::SlideId, usize> = doc.slides.iter().enumerate().map(|(i, s)| (s.id, i)).collect();
+    let shown: Vec<usize> = (0..doc.slides.len()).filter(|i| include_hidden || doc.slides.get(*i).is_some_and(|s| !s.hidden)).collect();
+    // (A link to a slide left out goes nowhere.)
+    let ids: HashMap<deckcraft_model::SlideId, usize> = shown.iter().filter_map(|&i| doc.slides.get(i).map(|s| (s.id, i))).collect();
     let mut sections = String::new();
     // A main slide and its detail slides are a vertical stack: → passes it by, ↓ goes down it.
-    let detail = |i: usize| i > 0 && doc.slides.get(i).is_some_and(|s| s.is_detail());
+    // (Among the slides written: a detail slide stacks under the slide written before it.)
+    let detail = |k: usize| k > 0 && shown.get(k).and_then(|&i| doc.slides.get(i)).is_some_and(|s| s.is_detail());
     let mut stacked = false;
-    for (i, slide) in doc.slides.iter().enumerate() {
-        if !detail(i) {
+    for (k, &i) in shown.iter().enumerate() {
+        let Some(slide) = doc.slides.get(i) else { continue };
+        if !detail(k) {
             if stacked {
                 sections.push_str("</section>\n");
             }
-            stacked = detail(i + 1);
+            stacked = detail(k + 1);
             if stacked {
                 sections.push_str("<section>\n");
             }
@@ -509,9 +515,12 @@ mod tests {
         s.execute("slide.new", &json!({})).unwrap();
         s.execute("slide.hide", &json!({"index": 1, "hidden": true})).unwrap();
         let doc = &s.doc().unwrap().doc;
-        let html = reveal(doc, 640).html;
+        let html = reveal(doc, 640, true).html;
         let sections: Vec<&str> = html.split("<section").skip(1).collect();
         assert_eq!(sections.len(), doc.slides.len(), "a section a slide");
+        let without = reveal(doc, 640, false).html;
+        assert_eq!(without.matches("<section").count(), doc.slides.len() - 1, "the hidden slide is left out of the file");
+        assert!(!without.contains("data-visibility"));
         let first = sections[0];
         // The slide as one picture, then the animated box as a picture of its own that fades in on
         // the first click, no larger than the box.
@@ -538,7 +547,7 @@ mod tests {
         for i in [1, 2] {
             s.execute("slide.detail", &json!({"index": i, "detail": true})).unwrap();
         }
-        let html = reveal(&s.doc().unwrap().doc, 320).html;
+        let html = reveal(&s.doc().unwrap().doc, 320, false).html;
         let slides = &html[html.find("<div class=\"slides\">").unwrap()..];
         let stack = slides.find("<section>\n<section id=\"s1\"").expect("slide 1 opens a stack");
         let close = slides[stack..].find("</section>\n</section>\n").expect("the stack closes") + stack;
@@ -555,9 +564,9 @@ mod tests {
         let png = deckcraft_render::Image { width: 2, height: 2, pixels: vec![255; 16] }.to_png();
         let picture = json!({"data": base64_encode(&png), "name": "fig.png", "rect": [100, 100, 200, 150]});
         s.execute("insert.picture", &picture).unwrap();
-        assert!(!reveal(&s.doc().unwrap().doc, 320).html.contains("data-preview-image=\"data:"), "pictures are not enlarged unless marked");
+        assert!(!reveal(&s.doc().unwrap().doc, 320, false).html.contains("data-preview-image=\"data:"), "pictures are not enlarged unless marked");
         s.execute("shape.enlargeInShow", &json!({"on": true})).unwrap();
-        let html = reveal(&s.doc().unwrap().doc, 320).html;
+        let html = reveal(&s.doc().unwrap().doc, 320, false).html;
         assert_eq!(html.matches("data-preview-image=\"data:image/png;base64,").count(), 1, "the marked picture, with a picture to enlarge");
     }
 

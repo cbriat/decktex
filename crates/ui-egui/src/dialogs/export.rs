@@ -83,6 +83,7 @@ fn rows(n: i64) -> Vec<Param> {
         )
         .visible_when("fmt", "pdf"),
         Param::new("hidden", tl!("Include hidden slides"), ParamKind::bool(false)).visible_when("fmt", "pdf"),
+        Param::new("htmlHidden", tl!("Include hidden slides"), ParamKind::bool(false)).visible_when("fmt", "html"),
         Param::new("steps", tl!("A page per click step (overlays and animations)"), ParamKind::bool(false))
             .visible_when("fmt", "pdf")
             .visible_when("layout", "slides")
@@ -135,6 +136,7 @@ pub(crate) fn finish(app: &mut SlideApp, result: &ParamResult, _host: &mut Dialo
                 fields.bool("smallerPdf").unwrap_or(false),
             )
         }
+        "html" => json!({"includeHidden": fields.bool("htmlHidden").unwrap_or(false)}),
         "png" | "pngAll" => {
             json!({"transparentBackground": fields.bool("pngTransparent").unwrap_or(false)})
         }
