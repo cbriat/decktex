@@ -720,6 +720,30 @@ pub fn display_math_align(p: &deckcraft_model::text::Paragraph) -> Option<deckcr
     })
 }
 
+/// Keynote writes each space between the words of an equation's text (`\text{…}`, plain text in
+/// OMML: `m:nor`) as an empty piece of text: those pieces are given their space back.
+fn keynote_spaces(xml: &str) -> std::borrow::Cow<'_, str> {
+    if !xml.contains("<m:nor/>") || !(xml.contains("<m:t/>") || xml.contains("<m:t></m:t>")) {
+        return std::borrow::Cow::Borrowed(xml);
+    }
+    let mut out = String::with_capacity(xml.len() + 64);
+    let mut rest = xml;
+    while let Some(start) = rest.find("<m:r>") {
+        let Some((before, from)) = rest.split_at_checked(start) else { break };
+        let Some(len) = from.find("</m:r>").map(|e| e + "</m:r>".len()) else { break };
+        let Some((run, after)) = from.split_at_checked(len) else { break };
+        out.push_str(before);
+        if run.contains("<m:nor/>") {
+            out.push_str(&run.replace("<m:t/>", "<m:t xml:space=\"preserve\"> </m:t>").replace("<m:t></m:t>", "<m:t xml:space=\"preserve\"> </m:t>"));
+        } else {
+            out.push_str(run);
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    std::borrow::Cow::Owned(out)
+}
+
 /// An imported Office equation (OMML, `a14:m` in PowerPoint files) as LaTeX: its source and
 /// whether it is a displayed equation (`m:oMathPara`). `None` when it cannot be read. Kept
 /// per source, so drawing a deck converts each equation once.
@@ -743,6 +767,7 @@ pub fn omml_to_latex(omml: &str) -> Option<(String, bool)> {
     } else {
         omml.replacen("<m:oMath", "<m:oMath xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\"", 1)
     };
+    let xml = keynote_spaces(&xml);
     let found = craft::math::omml::read_str(&xml)
         .map(|m| aligned_systems(&unimath::tidy(&unimath::plain(&craft::math::math_latex::to_latex(&m.nodes)))))
         .filter(|latex| !latex.trim().is_empty())

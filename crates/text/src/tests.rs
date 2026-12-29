@@ -2271,3 +2271,19 @@ fn an_office_equation_keeps_its_own_size_and_an_aligned_system_stays_aligned() {
     let (latex, _) = super::omml_to_latex(matrix).unwrap();
     assert!(latex.contains("matrix") && !latex.contains("aligned"), "{latex}");
 }
+
+/// Keynote writes the spaces between the words of an equation's text (`\text{with } y^*
+/// \text{ independent of }`) as empty pieces of text: they read as spaces.
+#[test]
+fn empty_text_pieces_of_an_equation_are_its_spaces() {
+    let word = |t: &str| format!("<m:r><m:rPr><m:nor/></m:rPr><m:t>{t}</m:t></m:r>");
+    let space = "<m:r><m:rPr><m:nor/></m:rPr><m:t/></m:r>";
+    let x = format!(
+        "<m:oMath xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\"><m:r><m:t>y</m:t></m:r>{space}{}{space}{}{space}<m:r><m:t>d</m:t></m:r></m:oMath>",
+        word("independent"),
+        word("of")
+    );
+    let (latex, _) = crate::omml_to_latex(&x).unwrap();
+    assert!(latex.contains("independent of"), "{latex}");
+    assert!(!latex.contains("independentof"), "{latex}");
+}
