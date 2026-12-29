@@ -46,7 +46,7 @@ pub fn specs() -> Vec<CommandSpec> {
         cmd!(noundo "file.saveAs", "Save As…", ["File"], Some("Cmd+Shift+S"), "{path, format?: deckcraft|pptx|potx|ppsx}", has_doc, save_as),
         cmd!(noundo "file.saveTemplate", "Save as Template…", ["File"], None, "{path}", has_doc, save_as),
         cmd!(query "file.saveBytes", "Save to Data", [], None, "{format?: deckcraft|pptx|potx|ppsx|outline|txt|rtf|pdf|gif} → {data: base64}", has_doc, save_bytes_cmd),
-        cmd!(noundo "file.export", "Export…", ["File"], None, "{path, format?: png|jpeg|pptx|deckcraft|outline|txt|rtf|pdf|gif|tex (a beamer document and its pictures beside it)|texpdf (PDF typeset by TeX from that document) (else by path), slide?: index, all?: bool, scale?: px per pt, layout?: slides|notes|handouts (pdf), perPage?: 1|2|3|4|6|9, paper?: letter|a4|legal|a3 (pdf), orientation?: portrait|landscape (pdf), dpi?, slides?: [index]|range (\"1-3,5\"), includeHidden?, textLayer?, frame?, steps?: bool (pdf slides: a page per click step, as beamer pages its overlays), transparentBackground?: bool (png: leave the slide background out), width?: px 16-3840|small|medium|large|extraLarge (gif), secondsPerSlide?: 0.1-600 (gif; 5), loop?: bool (gif; true: forever)} → {path, bytes} or {files} (png, jpeg; files carry the format's extension when path has none); gif adds frames, width, height, secondsPerSlide", has_doc, export),
+        cmd!(noundo "file.export", "Export…", ["File"], None, "{path, format?: png|jpeg|pptx|deckcraft|outline|txt|rtf|pdf|gif|tex (a beamer document and its pictures beside it)|texpdf (PDF typeset by TeX from that document)|html (a reveal.js presentation in one file, to play in a browser) (else by path), slide?: index, all?: bool, scale?: px per pt, layout?: slides|notes|handouts (pdf), perPage?: 1|2|3|4|6|9, paper?: letter|a4|legal|a3 (pdf), orientation?: portrait|landscape (pdf), dpi?, slides?: [index]|range (\"1-3,5\"), includeHidden?, textLayer?, frame?, steps?: bool (pdf slides: a page per click step, as beamer pages its overlays), transparentBackground?: bool (png: leave the slide background out), width?: px 16-3840|small|medium|large|extraLarge (gif; html: the slide pictures' width in px, 320-7680, 2560), secondsPerSlide?: 0.1-600 (gif; 5), loop?: bool (gif; true: forever)} → {path, bytes} or {files} (png, jpeg; files carry the format's extension when path has none); gif adds frames, width, height, secondsPerSlide", has_doc, export),
         cmd!(
             query "file.info",
             "Info",
@@ -744,6 +744,14 @@ pub fn tex_files(doc: &Presentation, stem: &str) -> Vec<(String, Vec<u8>)> {
     std::iter::once((format!("{stem}.tex"), out.tex.into_bytes())).chain(out.files).collect()
 }
 
+/// The presentation as a reveal.js presentation in one HTML file (`width`: of its slide pictures
+/// in pixels, else [`super::revealexport::DEFAULT_WIDTH`]).
+pub fn reveal_bytes(doc: &Presentation, p: &Value) -> Vec<u8> {
+    settle_latex(doc);
+    let width = p.get("width").and_then(Value::as_u64).map_or(super::revealexport::DEFAULT_WIDTH, |w| w.clamp(320, 7680) as u32);
+    super::revealexport::reveal(doc, width).html.into_bytes()
+}
+
 /// The presentation's beamer document typeset by TeX, as PDF.
 pub fn tex_pdf_bytes(doc: &Presentation) -> Result<Vec<u8>> {
     let out = super::texexport::beamer(doc, "slides");
@@ -756,7 +764,8 @@ pub fn pdf_bytes(doc: &Presentation, p: &Value) -> Result<Vec<u8>> {
 }
 
 /// The output extensions [`format_for_path`] maps to a writer of that format.
-pub const WRITABLE_EXTENSIONS: &[&str] = &["deckcraft", "pptx", "potx", "ppsx", "pdf", "png", "jpg", "jpeg", "gif", "txt", "md", "rtf", "tex"];
+pub const WRITABLE_EXTENSIONS: &[&str] =
+    &["deckcraft", "pptx", "potx", "ppsx", "pdf", "png", "jpg", "jpeg", "gif", "txt", "md", "rtf", "tex", "html", "htm"];
 
 /// The format a file named `path` is written in, or `None` when its extension names no format
 /// DeckCraft writes (`.odp`, `.svg`, no extension …): [`format_for_path`] would save
@@ -809,7 +818,7 @@ pub fn validate_presentation_save(path: Option<&str>, format: Option<&str>) -> R
 fn writable_format(path: &str) -> Result<&'static str> {
     writable_format_for_path(path).ok_or_else(|| {
         EngineError::Other(format!(
-            "{path}: DeckCraft cannot save this file type; save as .pptx, .potx, .ppsx, .deckcraft, .pdf, .png, .jpg/.jpeg, .gif, .txt, .md or .rtf"
+            "{path}: DeckCraft cannot save this file type; save as .pptx, .potx, .ppsx, .deckcraft, .pdf, .png, .jpg/.jpeg, .gif, .txt, .md, .rtf, .tex or .html"
         ))
     })
 }
@@ -873,6 +882,8 @@ pub fn format_for_path(path: &str) -> &'static str {
         "rtf"
     } else if l.ends_with(".tex") {
         "tex"
+    } else if l.ends_with(".html") || l.ends_with(".htm") {
+        "html"
     } else {
         "deckcraft"
     }
@@ -1070,6 +1081,12 @@ fn export(s: &mut Session, p: &Value) -> Result<Value> {
                 written.push(beside);
             }
             Ok(json!({"path": path, "files": written, "notes": out.notes}))
+        }
+        "html" => {
+            let width = opt_usize_param(p, "width", "file.export")?.map_or(super::revealexport::DEFAULT_WIDTH, |w| w.clamp(320, 7680) as u32);
+            let out = super::revealexport::reveal(&st.doc, width);
+            write_file(&path, out.html.as_bytes())?;
+            Ok(json!({"path": path, "bytes": out.html.len(), "notes": out.notes}))
         }
         "texpdf" => {
             let bytes = tex_pdf_bytes(&st.doc)?;

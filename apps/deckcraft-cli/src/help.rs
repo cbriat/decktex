@@ -63,7 +63,8 @@ animated GIF with one frame per slide. Other extensions are refused. Prints OUT.
         details: "Runs commands, in order, on one presentation: FILE with --in, the sample presentation with --sample,
 else a new one with an empty title slide. Then --save writes an editable presentation as
 .deckcraft, .pptx, .potx or .ppsx. Use --export for copies such as .pdf, .txt, .md (outline), .rtf,
-.png or .jpg, or an animated .gif (one frame per slide); presentation formats work there too.
+.png or .jpg, an animated .gif (one frame per slide), a beamer .tex, or an .html reveal.js
+presentation that plays in any browser; presentation formats work there too.
 --export-params passes file.export options as one JSON object, such as
 '{\"width\": \"large\", \"secondsPerSlide\": 3, \"loop\": false, \"slides\": [0, 1, 2]}' for a GIF
 (`deckcraft-cli describe file.export` lists them).

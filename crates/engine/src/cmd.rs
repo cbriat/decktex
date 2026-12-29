@@ -28,6 +28,7 @@ pub mod picture_style;
 pub mod points;
 pub mod recolor;
 pub mod reuse;
+pub mod revealexport;
 pub mod review;
 mod richclip;
 pub mod selection;

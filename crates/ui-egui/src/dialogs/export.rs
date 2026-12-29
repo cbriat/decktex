@@ -59,6 +59,7 @@ fn rows(n: i64) -> Vec<Param> {
                     ("rtf", "Outline/RTF (.rtf)"),
                     ("tex", "LaTeX beamer source (.tex, pictures beside it)"),
                     ("texpdf", "PDF typeset by LaTeX (.pdf)"),
+                    ("html", "reveal.js presentation (.html, plays in any browser)"),
                 ]),
                 Some("pdf".into()),
             ),

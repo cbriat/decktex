@@ -297,3 +297,21 @@ fn export_dialog_writes_a_tex_and_its_pictures_under_their_own_names() {
         assert_eq!(p.parent(), tex.parent(), "beside the document");
     }
 }
+
+/// The reveal.js export is one file that plays in a browser.
+#[test]
+fn export_dialog_writes_a_reveal_js_presentation() {
+    let files = Arc::new(ScriptedFiles::new().saving_suggested());
+    let mut h = export_harness(deckcraft_engine::Session::with_new(), files.clone());
+    h.run_steps(2);
+    h.state_mut().run("app.exportDialog", json!({})).unwrap();
+    h.run_steps(2);
+    dialog_method(&mut h, "ui.dialog.set", json!({"dialog": "top", "field": "fmt", "value": "html"})).unwrap();
+    dialog_method(&mut h, "ui.dialog.confirm", json!({"dialog": "top"})).unwrap();
+    h.run_steps(6);
+    let written = files.written();
+    assert_eq!(written.len(), 1, "one file: {written:?}");
+    assert_eq!(written[0].extension().unwrap(), "html");
+    let html = String::from_utf8(files.file(&written[0]).unwrap()).unwrap();
+    assert!(html.contains("Reveal.initialize(") && html.contains("<section"));
+}

@@ -283,6 +283,7 @@ impl SlideApp {
             "gif" => ("gif", "gif", false),
             "tex" => ("tex", "tex", false),
             "texpdf" => ("pdf", "texpdf", false),
+            "html" => ("html", "html", false),
             other => {
                 let message = crate::i18n::Message::Fmt("DeckTeX can't export “{format}”", vec![("format", other.to_string())]);
                 let reason = message.english();
@@ -305,6 +306,7 @@ impl SlideApp {
                     "pdf" => deckcraft_engine::cmd::file::pdf_bytes(&doc, &extra),
                     "gif" => deckcraft_engine::cmd::file::gif_bytes(&doc, &extra),
                     "texpdf" => deckcraft_engine::cmd::file::tex_pdf_bytes(&doc),
+                    "html" => Ok(deckcraft_engine::cmd::file::reveal_bytes(&doc, &extra)),
                     other => save_bytes(&doc, other),
                 };
                 match bytes {
