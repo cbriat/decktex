@@ -143,6 +143,18 @@ pub enum Command {
         /// Vertical coordinate over the picture.
         y: f32,
     },
+    /// The presenter's pointer over the current slide in unit picture coordinates, its button down
+    /// or not: the laser follows it and the pen draws, on the audience screen too.
+    Point {
+        /// Horizontal coordinate over the picture.
+        x: f32,
+        /// Vertical coordinate over the picture.
+        y: f32,
+        /// The button is down.
+        down: bool,
+    },
+    /// The presenter's pointer left the current slide.
+    PointLeave,
     /// A slide chosen in the presenter window's All slides grid (#1866).
     Goto {
         /// Zero-based slide index.
@@ -156,7 +168,7 @@ impl Command {
     pub fn from_payload(text: &str) -> Option<Self> {
         let command = serde_json::from_str(text).ok()?;
         match command {
-            Self::Zoom { x, y } if !x.is_finite() || !y.is_finite() => None,
+            Self::Zoom { x, y } | Self::Point { x, y, .. } if !x.is_finite() || !y.is_finite() => None,
             _ => Some(command),
         }
     }
@@ -415,6 +427,12 @@ mod tests {
                                     next: NextPic::Pending,
                                     swappable: false,
                                     slides: crate::show::GridSource::Pictures(&pictures),
+                                    pen: false,
+                                    laser: false,
+                                    ink: Vec::new(),
+                                    pointer: None,
+                                    pen_color: egui::Color32::RED,
+                                    laser_color: egui::Color32::RED,
                                 };
                                 presenter_body(ui, cx, &model, &mut trial.sent);
                             },

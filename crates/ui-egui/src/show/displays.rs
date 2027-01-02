@@ -65,7 +65,10 @@ fn place(host: &WindowHost, viewport: egui::ViewportId, target: &Monitor, until:
         *until = None;
         return false;
     }
-    let scale = host.facts(viewport).and_then(|f| f.scale).unwrap_or(target.scale);
+    // macOS places windows in the desktop's points, and lists each display in its own pixels
+    // (its points times its own scale): the target's own scale gives back its points. Elsewhere
+    // the desktop is one space of pixels, in the points of the window's current scale.
+    let scale = if cfg!(target_os = "macos") { target.scale } else { host.facts(viewport).and_then(|f| f.scale).unwrap_or(target.scale) };
     host.set_outer(viewport, room(target, scale));
     true
 }

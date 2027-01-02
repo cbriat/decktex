@@ -349,16 +349,18 @@ impl CanvasTool for ShowTool<'_> {
                 draw.stroke(&PaintShape::Path(points), DataStrokeWidth::Data(DataWidth::points(INK_WIDTH)), ink);
             }
         }
+        // The laser where the presenter points: from Presenter View when they point there, else here.
+        let laser_at = self.show.remote_pointer().map(|at| self.show.view.to_screen(at)).or(cx.pointer.map(|pointer| pointer.pos));
         if self.show.laser
             && !self.show.ended
-            && let Some(pointer) = cx.pointer
+            && let Some(at) = laser_at
         {
             let color = data_color(self.doc.show.laser_color);
             draw.data_fill(
-                &PaintShape::Circle(pointer.pos, LASER_HALO_RADIUS),
+                &PaintShape::Circle(at, LASER_HALO_RADIUS),
                 DataColor::new(Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), LASER_HALO_ALPHA)),
             );
-            draw.data_fill(&PaintShape::Circle(pointer.pos, LASER_DOT_RADIUS), DataColor::new(color));
+            draw.data_fill(&PaintShape::Circle(at, LASER_DOT_RADIUS), DataColor::new(color));
         }
         if self.show.zoom_arm && !self.show.grid {
             hint(draw, cx, words.zoom.as_str(), HintPlace::Top);

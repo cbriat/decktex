@@ -63,6 +63,17 @@ impl PresenterTimer {
     }
 }
 
+/// A slide point in unit picture coordinates (0–1 across the slide).
+fn unit(p: &Point, size: Size) -> egui::Pos2 {
+    let (w, h) = (size.width.max(f64::EPSILON), size.height.max(f64::EPSILON));
+    egui::pos2((p.x / w) as f32, (p.y / h) as f32)
+}
+
+/// A document colour as an egui colour.
+fn data_color(c: deckcraft_color::Rgba) -> egui::Color32 {
+    egui::Color32::from_rgba_unmultiplied(c.r, c.g, c.b, c.a)
+}
+
 fn finite_time(now: f64) -> f64 {
     if now.is_finite() { now } else { 0.0 }
 }
@@ -134,6 +145,12 @@ pub(super) fn presenter_pass(ui: &mut Ui, app: &mut crate::SlideApp, show: &mut 
                     Some(_) => show.frames.next_texture().map_or(NextPic::Pending, NextPic::Shown),
                 },
                 swappable: show.displays.is_some(),
+                pen: show.pen_on(),
+                laser: show.laser_on(),
+                ink: show.ink().iter().map(|stroke| stroke.iter().map(|p| unit(p, size)).collect()).collect(),
+                pointer: show.remote_pointer().map(|p| unit(&p, size)),
+                pen_color: data_color(doc.show.pen_color),
+                laser_color: data_color(doc.show.laser_color),
                 slides: super::GridSource::Deck { doc, thumbs: &thumbs, source: &source },
             };
             ViewportWindow::new(Word::plain("Presenter View — DeckTeX"))
@@ -153,13 +170,23 @@ pub(super) fn presenter_pass(ui: &mut Ui, app: &mut crate::SlideApp, show: &mut 
                 .is_some()
         };
         show.presenter_viewport = viewport;
-        // With two displays: Presenter View moves to its own once the show is on the other.
-        if let (Some(vp), Some(displays)) = (viewport, show.displays.as_mut())
-            && displays.move_presenter(&craft::ui::runtime::windows::WindowHost::of(ui.ctx()), vp, craft::ui::runtime::frame::clock(ui.ctx()))
-        {
-            craft::ui::runtime::frame::request_repaint_after(ui.ctx(), super::displays::RETRY_SECS);
+        // With two displays: Presenter View moves to its own once the show is on the other, and then
+        // takes that screen and comes to the front (other windows on that display would hide it).
+        if let (Some(vp), Some(displays)) = (viewport, show.displays.as_mut()) {
+            let host = craft::ui::runtime::windows::WindowHost::of(ui.ctx());
+            if displays.move_presenter(&host, vp, craft::ui::runtime::frame::clock(ui.ctx())) {
+                craft::ui::runtime::frame::request_repaint_after(ui.ctx(), super::displays::RETRY_SECS);
+            } else if !show.presenter_raised {
+                // On its own display it takes the whole screen, as the show does on the other.
+                let shown = host.act(vp, craft::ui::runtime::windows::WindowAction::SetFullscreen(true));
+                show.presenter_raised = host.act(vp, craft::ui::runtime::windows::WindowAction::Focus) && shown;
+            }
         }
         let mut keep = true;
+        // Pointing from here moves the laser and the ink on the audience screen: it draws again.
+        if out.iter().any(|command| matches!(command, Command::Point { .. } | Command::PointLeave)) {
+            ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
+        }
         for command in out {
             if !apply_command(show, doc, now, command, &zoom) {
                 keep = false;
@@ -200,6 +227,11 @@ fn apply_command(show: &mut Show, doc: &Arc<Presentation>, now: f64, command: Co
             let action = show.state.goto(doc, slide);
             return show.apply(action, doc, now);
         }
+        Command::Point { x, y, down } if x.is_finite() && y.is_finite() => {
+            let at = Point::new(f64::from(x.clamp(0.0, 1.0)) * zoom.size.width, f64::from(y.clamp(0.0, 1.0)) * zoom.size.height);
+            show.point_from_presenter(Some(at), down);
+        }
+        Command::PointLeave => show.point_from_presenter(None, false),
         Command::Resync => show.remote_images.resend(),
         _ => {}
     }

@@ -54,7 +54,7 @@ impl FrameKey {
 }
 
 /// Width in pixels of the presenter's next-slide preview: one remote message stays under the texture limit.
-const PREVIEW_WIDTH: f32 = 480.0;
+const PREVIEW_WIDTH: f32 = 1280.0;
 
 /// The coalescing key of the next presenter preview.
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -98,6 +98,8 @@ struct WantedPreview {
     doc: Arc<Presentation>,
     slide: usize,
     size: (u32, u32),
+    /// The typesetting results it is wanted with: new ones draw it again.
+    tex: u64,
 }
 
 struct PaintFrame {
@@ -164,9 +166,13 @@ impl ShowFrames {
             size: render_size(ctx, &doc, Vec2::new(PREVIEW_WIDTH, PREVIEW_WIDTH / slide_aspect(&doc)) * ctx.pixels_per_point()),
             doc,
             slide,
+            tex: deckcraft_engine::tex::generation(),
         });
-        let unchanged =
-            self.wanted.as_ref().zip(wanted.as_ref()).is_some_and(|(a, b)| Arc::ptr_eq(&a.doc, &b.doc) && a.slide == b.slide && a.size == b.size);
+        let unchanged = self
+            .wanted
+            .as_ref()
+            .zip(wanted.as_ref())
+            .is_some_and(|(a, b)| Arc::ptr_eq(&a.doc, &b.doc) && a.slide == b.slide && a.size == b.size && a.tex == b.tex);
         if !unchanged {
             self.next = None;
             if let Some(queues) = &self.queues {
@@ -358,7 +364,16 @@ fn render_size(ctx: &Context, doc: &Presentation, pixels: Vec2) -> (u32, u32) {
 }
 
 fn entry_key(doc: &Arc<Presentation>, slide: usize, size: (u32, u32)) -> Key {
-    Key { slide, step: 0, size, doc: Arc::as_ptr(doc) as usize, hidden: hidden_on_entry(doc, slide), plays: vec![], gif: 0 }
+    Key {
+        slide,
+        step: 0,
+        size,
+        doc: Arc::as_ptr(doc) as usize,
+        hidden: hidden_on_entry(doc, slide),
+        plays: vec![],
+        gif: 0,
+        tex: deckcraft_engine::tex::generation(),
+    }
 }
 
 fn has_gifs(doc: &Presentation, slide: usize) -> bool {
@@ -419,6 +434,7 @@ pub(crate) fn prepare(
         hidden: hidden.clone(),
         plays: plays.iter().map(|play| (play.trigger, play.step)).collect(),
         gif: crate::media::gif_key(gifs),
+        tex: deckcraft_engine::tex::generation(),
     };
     let back_key = BackKey { slide, size, doc: key.doc };
     let frame_key = FrameKey::Frame(key.clone());

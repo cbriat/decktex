@@ -77,10 +77,17 @@ pub struct Show {
     pub zoom_arm: bool,
     /// The list of the show's keys is up (`?`); any key or click closes it.
     pub help: bool,
+    /// Presenter View was brought to the front once it reached its display.
+    pub(crate) presenter_raised: bool,
     pen: bool,
     /// A dot that follows the pointer and leaves no ink (`Cmd/Ctrl+L`).
     laser: bool,
     strokes: Vec<Vec<Point>>,
+    /// Where the presenter points on the slide from Presenter View (slide points), for the laser
+    /// and the pen on the audience screen; `None` when the pointer is not over the slide there.
+    remote_pointer: Option<Point>,
+    /// The presenter's button is down over the slide in Presenter View (the pen draws).
+    remote_down: bool,
     /// Digits typed for Go to Slide, shown until Enter, Esc, or a short pause.
     goto: String,
     goto_at: f64,
@@ -127,6 +134,9 @@ struct Key {
     plays: Vec<(ShapeId, usize)>,
     /// The frames animated GIFs show.
     gif: u64,
+    /// The typesetting results the frame was drawn with ([`deckcraft_engine::tex::generation`]): a
+    /// frame drawn while its equations were still typesetting is drawn again once they are.
+    tex: u64,
 }
 
 /// What a slide's backdrop was rendered for.
@@ -240,9 +250,12 @@ impl Show {
             presenter_grid: false,
             zoom_arm: false,
             help: false,
+            presenter_raised: false,
             pen: false,
             laser: false,
             strokes: vec![],
+            remote_pointer: None,
+            remote_down: false,
             goto: String::new(),
             goto_at: 0.0,
             started: false,
@@ -454,6 +467,49 @@ impl Show {
         !self.pointer_awake(now) && !self.reading && !self.keep_cursor
     }
 
+    /// The pen is on.
+    pub(crate) fn pen_on(&self) -> bool {
+        self.pen
+    }
+
+    /// The laser pointer is on.
+    pub(crate) fn laser_on(&self) -> bool {
+        self.laser
+    }
+
+    /// This slide's ink, in slide points.
+    pub(crate) fn ink(&self) -> &[Vec<Point>] {
+        &self.strokes
+    }
+
+    /// Where the presenter points from Presenter View, in slide points.
+    pub(crate) fn remote_pointer(&self) -> Option<Point> {
+        self.remote_pointer
+    }
+
+    /// The presenter's pointer over the slide in Presenter View (`None`: it left), its button down
+    /// or not: the laser follows it, and the pen draws while the button is down.
+    pub(crate) fn point_from_presenter(&mut self, at: Option<Point>, down: bool) {
+        match at {
+            Some(at) if self.pen && down => {
+                if self.remote_down
+                    && let Some(stroke) = self.strokes.last_mut()
+                {
+                    stroke.push(at);
+                } else {
+                    self.strokes.push(vec![at]);
+                }
+            }
+            _ => {}
+        }
+        // A stroke of one point is no mark.
+        if !down && self.remote_down && self.strokes.last().is_some_and(|stroke| stroke.len() < 2) {
+            self.strokes.pop();
+        }
+        self.remote_down = down && at.is_some();
+        self.remote_pointer = at;
+    }
+
     /// Pen and laser are different pointers: turning one on puts the other away.
     fn set_pen(&mut self, on: bool) {
         self.pen = on;
@@ -540,6 +596,7 @@ impl Show {
                 self.step_end = now;
                 self.media_clock = None;
                 self.strokes.clear();
+                self.remote_down = false;
                 if self.preview_only {
                     return false;
                 }

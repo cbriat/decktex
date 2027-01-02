@@ -2449,3 +2449,26 @@ fn question_mark_lists_the_show_keys() {
     assert!(!show.help, "the key closed it");
     assert_eq!(show.state.slide, 0, "and did not go on");
 }
+
+/// From Presenter View: with the pen, pressing and moving over the current slide draws on the
+/// audience's slide (a click without moving leaves no mark); with the laser, the dot follows.
+#[test]
+fn the_presenter_draws_and_points_from_presenter_view() {
+    let session = deckcraft_engine::Session::with_new();
+    let doc = Arc::clone(&session.active().unwrap().doc);
+    let mut show = Show::new(&doc, 0, false, true);
+    show.set_pen(true);
+    for (x, down) in [(10.0, true), (20.0, true), (30.0, true), (30.0, false)] {
+        show.point_from_presenter(Some(Point::new(x, 50.0)), down);
+    }
+    assert_eq!(show.ink().len(), 1, "one stroke");
+    assert!(show.ink()[0].len() >= 3, "through the points pressed");
+    show.point_from_presenter(Some(Point::new(40.0, 50.0)), true);
+    show.point_from_presenter(Some(Point::new(40.0, 50.0)), false);
+    assert_eq!(show.ink().len(), 1, "a click without moving leaves no mark");
+    show.set_laser(true);
+    show.point_from_presenter(Some(Point::new(5.0, 6.0)), false);
+    assert_eq!(show.remote_pointer(), Some(Point::new(5.0, 6.0)), "the laser is where the presenter points");
+    show.point_from_presenter(None, false);
+    assert!(show.remote_pointer().is_none(), "and goes when the pointer leaves the slide");
+}
