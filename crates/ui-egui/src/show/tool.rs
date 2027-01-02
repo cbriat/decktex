@@ -21,6 +21,8 @@ craft::ui::words! {
         goto: plain = "Go to slide";
         /// The rehearsal readout: the time on this slide and since the show began.
         rehearse: plain = "Slide {slide}   Total {total}";
+        /// The readout while narration is recorded: the times and the microphone's level as a bar.
+        recording: plain = "● Recording   Slide {slide}   Total {total}   {level}";
         /// The pointer tool's accessible name.
         tool: plain = "Slide show";
         /// The list of the show's keys (`?`).
@@ -390,9 +392,9 @@ impl CanvasTool for ShowTool<'_> {
         }
         if self.show.rehearse && !self.show.ended {
             let now = self.time(cx);
-            let text = words
-                .rehearse
-                .as_str()
+            let template = if self.show.record { words.recording.as_str() } else { words.rehearse.as_str() };
+            let text = template
+                .replace("{level}", &level_bar(self.show.mic_level))
                 .replace("{slide}", &tenths(now - self.show.slide_start))
                 .replace("{total}", &seconds(now - self.show.show_start));
             hint(draw, cx, &text, HintPlace::TopStart);
@@ -410,6 +412,13 @@ impl CanvasTool for ShowTool<'_> {
     fn access(&self, cx: &ToolContext<'_>) -> Option<craft::ui::canvas::ToolAccess> {
         Some(craft::ui::canvas::ToolAccess::new(cx.words::<ShowWords>().tool.as_str()))
     }
+}
+
+/// A microphone level (0 to 1) as a bar of ten marks, filled as far as the sound reaches: speech
+/// fills about half. The scale is the level's square root, as loudness is heard.
+fn level_bar(level: f32) -> String {
+    let filled = (level.clamp(0.0, 1.0).sqrt() * 10.0).round() as usize;
+    (0..10).map(|k| if k < filled { '■' } else { '□' }).collect()
 }
 
 /// The pen's stroke width in points, as the production show draws it.

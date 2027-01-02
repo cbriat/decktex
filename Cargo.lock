@@ -2592,6 +2592,7 @@ dependencies = [
  "egui",
  "image",
  "log",
+ "narration",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "rfd",
@@ -5524,6 +5525,14 @@ dependencies = [
  "indexmap",
  "rustc-hash 1.1.0",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "narration"
+version = "0.1.0"
+source = "git+https://github.com/cbriat/narration?rev=349f3aae46195d3d9b9ec6ce47ed39e5a33be757#349f3aae46195d3d9b9ec6ce47ed39e5a33be757"
+dependencies = [
+ "cpal",
 ]
 
 [[package]]

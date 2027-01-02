@@ -51,6 +51,14 @@ pub struct Show {
     /// Play every step automatically (animation preview).
     pub autoplay: bool,
     pub rehearse: bool,
+    /// Record narration while rehearsing: a take per slide from the microphone.
+    pub record: bool,
+    /// The slides whose take has ended, waiting for the page to cut the recording.
+    pub(crate) narration_cuts: Vec<usize>,
+    /// The takes recorded so far: the slide each one narrates.
+    pub(crate) takes: Vec<(usize, deckcraft_media::Take)>,
+    /// The microphone's level now (0 to 1), for the recording readout.
+    pub(crate) mic_level: f32,
     /// Set Up Slide Show ▸ Keep mouse cursor visible: a still pointer is not hidden (#1445).
     pub keep_cursor: bool,
     /// The audience sees a small ↓ on a slide with detail slides under it.
@@ -235,6 +243,10 @@ impl Show {
             preview_only: false,
             autoplay: false,
             rehearse: false,
+            record: false,
+            narration_cuts: Vec::new(),
+            takes: Vec::new(),
+            mic_level: 0.0,
             keep_cursor: false,
             detail_marks: false,
             timeline: None,
@@ -571,7 +583,11 @@ impl Show {
                 self.zoomed = false;
                 self.zoom_arm = false;
                 if self.rehearse {
-                    self.timings.push((self.timeline.as_ref().map(|t| t.0).unwrap_or(i), now - self.slide_start));
+                    let left = self.timeline.as_ref().map(|t| t.0).unwrap_or(i);
+                    self.timings.push((left, now - self.slide_start));
+                    if self.record {
+                        self.narration_cuts.push(left);
+                    }
                 }
                 let from = self.frames.shown_slide();
                 if from != Some(i) {

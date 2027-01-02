@@ -17,6 +17,7 @@
 #![forbid(unsafe_code)]
 
 pub mod audio;
+pub mod capture;
 pub mod clip;
 pub mod feed;
 mod mp4guard;
@@ -28,6 +29,7 @@ mod yuv;
 use std::sync::Arc;
 
 pub use audio::Pcm;
+pub use capture::{AudioIn, Take};
 pub use clip::ClipParams;
 pub use feed::VideoFeed;
 pub use player::{AudioOut, PlayState, Player, VoiceSpec, VoiceStatus};

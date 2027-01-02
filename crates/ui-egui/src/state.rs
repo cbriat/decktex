@@ -79,6 +79,9 @@ pub struct UiState {
     /// slide with detail slides under it (Presenter View always says so).
     #[serde(default)]
     pub show_detail_marks: bool,
+    /// The microphone narration is recorded from (its device name); none: the system's default.
+    #[serde(default)]
+    pub narration_device: Option<String>,
     pub ui_scale: f32,
     /// Format Shape pane: tab (`fill`, `effects`, `size`, `picture`, `text`).
     pub format_tab: String,
@@ -120,6 +123,7 @@ impl Default for UiState {
             presenter_view: true,
             show_keep_cursor: false,
             show_detail_marks: false,
+            narration_device: None,
             ui_scale: 1.0,
             format_tab: "fill".into(),
             smartart_row: 0,

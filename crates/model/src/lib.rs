@@ -458,6 +458,12 @@ impl Default for Shape {
     }
 }
 
+/// The slide tag naming the slide's recorded narration ([`Slide::narration`]): the name of an audio
+/// clip on the slide that starts with it, which the show leaves silent when narrations are turned
+/// off. On the slide rather than on the clip, because PowerPoint files keep a slide's tags
+/// (`p:custDataLst`) and the clip's name, where a media clip's own tags are not written.
+pub const NARRATION_TAG: &str = "DECKTEX_NARRATION";
+
 /// The shape tag that makes a click on the shape in the slide show enlarge it ([`Shape::enlarges`]).
 /// A tag, so the mark is kept in PowerPoint files (`p:custDataLst`) as well as in DeckTeX's own.
 pub const ENLARGE_TAG: &str = "DECKTEX_ENLARGE";
@@ -732,6 +738,18 @@ impl Slide {
         self.tags.retain(|(k, _)| k != DETAIL_TAG);
         if on {
             self.tags.push((DETAIL_TAG.to_owned(), "1".to_owned()));
+        }
+    }
+    /// The slide's recorded narration ([`NARRATION_TAG`]): the audio clip its tag names.
+    pub fn narration(&self) -> Option<ShapeId> {
+        let name = self.tags.iter().find(|(k, _)| k == NARRATION_TAG).map(|(_, v)| v.as_str()).filter(|v| !v.is_empty())?;
+        self.shapes.iter().find(|sh| sh.name == name && matches!(&sh.kind, ShapeKind::Media(m) if !m.video)).map(|sh| sh.id)
+    }
+    /// Name the audio clip that is the slide's narration, or none ([`Slide::narration`]).
+    pub fn set_narration(&mut self, name: Option<&str>) {
+        self.tags.retain(|(k, _)| k != NARRATION_TAG);
+        if let Some(name) = name {
+            self.tags.push((NARRATION_TAG.to_owned(), name.to_owned()));
         }
     }
     pub fn shape(&self, id: ShapeId) -> Option<&Shape> {

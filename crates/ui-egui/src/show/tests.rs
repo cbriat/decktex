@@ -1925,7 +1925,7 @@ fn remote_presenter_uses_the_audience_state_and_closes_with_the_show() {
     let mut session = deckcraft_engine::Session::with_new();
     session.execute("slide.new", &json!({})).unwrap();
     session.execute("slide.new", &json!({})).unwrap();
-    let services = Services { presenter: Some(Box::new(MockPresenterWindow(bridge.clone()))) };
+    let services = Services { presenter: Some(Box::new(MockPresenterWindow(bridge.clone()))), ..Services::default() };
     let mut h = harness_with(session, services, egui_kittest::Harness::builder().with_size(vec2(1000.0, 700.0)), |_| {});
     h.state_mut().ui.presenter_view = true;
     h.run_steps(3);
@@ -2471,4 +2471,79 @@ fn the_presenter_draws_and_points_from_presenter_view() {
     assert_eq!(show.remote_pointer(), Some(Point::new(5.0, 6.0)), "the laser is where the presenter points");
     show.point_from_presenter(None, false);
     assert!(show.remote_pointer().is_none(), "and goes when the pointer leaves the slide");
+}
+
+/// A microphone that hears a voice in every take but the ones `silent` names (by their order).
+struct FakeMic {
+    on: bool,
+    cuts: usize,
+    silent: Vec<usize>,
+    started: Rc<RefCell<Option<String>>>,
+}
+
+impl deckcraft_media::AudioIn for FakeMic {
+    fn devices(&mut self) -> Vec<(String, bool)> {
+        vec![("Desk microphone".into(), true), ("Headset".into(), false)]
+    }
+    fn start(&mut self, device: Option<&str>) -> Result<String, String> {
+        self.on = true;
+        let name = device.unwrap_or("Desk microphone").to_owned();
+        *self.started.borrow_mut() = Some(name.clone());
+        Ok(name)
+    }
+    fn recording(&self) -> bool {
+        self.on
+    }
+    fn level(&self) -> f32 {
+        if self.on { 0.3 } else { 0.0 }
+    }
+    fn set_paused(&mut self, _: bool) {}
+    fn failure(&mut self) -> Option<String> {
+        None
+    }
+    fn cut(&mut self) -> deckcraft_media::Take {
+        let silent = self.silent.contains(&self.cuts);
+        self.cuts += 1;
+        deckcraft_media::Take { wav: silent_wav(1), seconds: 1.0, silent }
+    }
+    fn stop(&mut self) -> deckcraft_media::Take {
+        self.on = false;
+        self.cut()
+    }
+}
+
+#[test]
+fn a_recorded_show_leaves_each_slide_its_narration_and_timing() {
+    let mut session = deckcraft_engine::Session::with_new();
+    for _ in 0..2 {
+        session.execute("slide.new", &json!({"layout": "blank"})).unwrap();
+    }
+    // The last slide had a narration; it passes in silence this time, which clears it.
+    let old = session.execute("slide.narration", &json!({"index": 2, "data": deckcraft_engine::cmd::base64_encode(&silent_wav(2))})).unwrap();
+    let old = ShapeId(old["id"].as_u64().unwrap() as u32);
+    let started = Rc::new(RefCell::new(None));
+    let mic = FakeMic { on: false, cuts: 0, silent: vec![2], started: started.clone() };
+    let services = Services { microphone: Some(Box::new(mic)), ..Services::default() };
+    let mut harness = harness_with(session, services, egui_kittest::Harness::builder().with_size(vec2(1000.0, 700.0)).with_step_dt(0.25), |_| {});
+    harness.state_mut().ui.presenter_view = false;
+    harness.run_steps(3);
+    harness.state_mut().run("narration.device", json!({"name": "Headset"})).unwrap();
+    harness.state_mut().run("show.start", json!({"record": true, "from": 0})).unwrap();
+    assert_eq!(started.borrow().as_deref(), Some("Headset"), "the chosen microphone records");
+    assert!(harness.state().show.as_ref().is_some_and(|s| s.record && s.rehearse), "recording rehearses the timings too");
+    for _ in 0..2 {
+        harness.run_steps(4);
+        harness.key_press(egui::Key::ArrowRight);
+    }
+    harness.run_steps(4);
+    assert_eq!(harness.state().show.as_ref().map(|s| s.state.slide), Some(2));
+    assert!(!harness.state().media.is_playing(old), "a narration is not played while a new one is recorded");
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(3);
+    assert!(harness.state().show.is_none());
+
+    let doc = &harness.state().session.active().unwrap().doc;
+    assert!(doc.slides[0].narration().is_some() && doc.slides[1].narration().is_some(), "the slides spoken over have their narration");
+    assert!(doc.slides[2].narration().is_none(), "the silent slide's old narration is gone");
+    assert!(doc.slides.iter().all(|s| s.transition.as_ref().is_some_and(|t| t.advance_after_ms.is_some())), "and every slide its timing");
 }

@@ -35,6 +35,8 @@ craft-update = { workspace = true }
 rfd = { workspace = true }
 image = { workspace = true }
 cpal = { git = "https://github.com/storytold/cpal", rev = "ec472292dccc9969d9dfe407adc605b5e61f1e04" }
+# Recording narration from the microphone (the same cpal).
+narration = { git = "https://github.com/cbriat/narration", rev = "349f3aae46195d3d9b9ec6ce47ed39e5a33be757" }
 
 [target.'cfg(windows)'.dependencies]
 # An explicit AppUserModelID for DeckCraft Nightly, so its taskbar group and toasts are not stable's.

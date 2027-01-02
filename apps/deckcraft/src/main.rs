@@ -28,6 +28,7 @@ mod display;
 mod install_location;
 mod launch_profile;
 #[cfg(any(target_os = "macos", windows))]
+mod microphone;
 mod monitors;
 mod nightly_session;
 mod platform_dir;
@@ -519,6 +520,10 @@ fn main() -> eframe::Result {
                 }
             }
             let mut app = SlideApp::new(ctx, platform)?;
+            // The microphone records narration; it is opened only when a recording starts.
+            app.services.microphone = std::env::var_os("DECKCRAFT_NO_AUDIO")
+                .is_none()
+                .then(|| Box::new(microphone::Microphone::default()) as Box<dyn deckcraft_media::AudioIn>);
             // A nightly and a run without preferences let no agents into the window.
             if !nightly && let Location::Dir(dir) = &settings_location {
                 app.with_agents(agents_link(ctx, dir.clone(), control.port.is_some(), listening.as_ref()));

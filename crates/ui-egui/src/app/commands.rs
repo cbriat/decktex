@@ -233,6 +233,11 @@ impl SlideApp {
             "view.grayscale" => self.ui.grayscale = self.flag(p, self.ui.grayscale),
             "view.newWindow" => return doc_window::command(self, p),
             "show.start" => {
+                // The microphone starts first: a refused or missing one starts no show.
+                let record = p.get("record").and_then(Value::as_bool).unwrap_or(false);
+                if record {
+                    self.start_narration()?;
+                }
                 if let Some(name) = p.get("custom").and_then(Value::as_str).filter(|s| !s.is_empty()) {
                     self.start_custom_show(name, false);
                 } else {
@@ -240,8 +245,24 @@ impl SlideApp {
                     self.start_show(from, false);
                 }
                 if let Some(show) = self.show.as_mut() {
-                    show.rehearse = p.get("rehearse").and_then(Value::as_bool).unwrap_or(false);
+                    show.rehearse = record || p.get("rehearse").and_then(Value::as_bool).unwrap_or(false);
+                    show.record = record;
+                } else if record && let Some(mic) = self.services.microphone.as_mut() {
+                    mic.stop();
                 }
+            }
+            "narration.devices" => {
+                let chosen = self.ui.narration_device.clone();
+                let list = self.services.microphone.as_mut().map(|m| m.devices()).unwrap_or_default();
+                let devices: Vec<Value> = list
+                    .into_iter()
+                    .map(|(name, default)| json!({"name": name, "default": default, "chosen": chosen.as_deref() == Some(name.as_str())}))
+                    .collect();
+                return Ok(json!({"available": self.services.microphone.is_some(), "devices": devices}));
+            }
+            "narration.device" => {
+                self.ui.narration_device = p.get("name").and_then(Value::as_str).filter(|n| !n.is_empty()).map(str::to_owned);
+                return Ok(json!({"name": self.ui.narration_device}));
             }
             "show.presenter" => {
                 self.ui.presenter_view = self.flag(p, self.ui.presenter_view);

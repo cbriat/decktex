@@ -519,6 +519,7 @@ fn advance(app: &mut SlideApp, show: &mut Show, doc_uid: u64, doc: &Presentation
         show.cue_media(doc, step, now - show.step_start);
     }
     show.sync_media(&mut app.media, doc_uid, doc);
+    app.narration_pass(show);
 }
 
 fn finish(app: &mut SlideApp, mut show: Show, now: f64, keep: bool) {
@@ -529,6 +530,7 @@ fn finish(app: &mut SlideApp, mut show: Show, now: f64, keep: bool) {
             host.close();
         }
         app.media.stop_owned(crate::media::Owner::Show);
+        app.save_narration(&mut show);
         if show.rehearse {
             show.timings.push((show.state.slide, now - show.slide_start));
             for (i, secs) in show.timings.clone() {

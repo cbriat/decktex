@@ -53,8 +53,10 @@ fn show_media(media: &mut MediaHost, show: &mut Show, doc_uid: u64, doc: &Presen
         media.play(doc_uid, doc, TRANSITION_SOUND, &clip, None, Owner::Show);
     }
     if let Some(i) = cur {
+        // Narration stays silent when the show is set to go without it, and while it is recorded.
+        let silent = (doc.show.without_narration || show.record).then(|| doc.slides.get(i).and_then(|s| s.narration())).flatten();
         for (id, _, clip) in crate::media::slide_media(doc, i) {
-            if clip.autoplay && !keep.contains(&id) {
+            if clip.autoplay && !keep.contains(&id) && silent != Some(id) {
                 media.play(doc_uid, doc, id, &clip, None, Owner::Show);
             }
         }

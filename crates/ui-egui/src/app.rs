@@ -23,6 +23,7 @@ pub(crate) mod files;
 mod frame;
 mod input;
 mod keys;
+mod narration;
 mod playback;
 
 pub(crate) use commands::GRID_SPACING_RANGE;

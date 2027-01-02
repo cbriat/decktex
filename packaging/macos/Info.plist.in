@@ -36,6 +36,9 @@
        Apple silicon and has the Metal feature set wgpu targets. -->
   <key>LSMinimumSystemVersion</key>
   <string>11.0</string>
+  <!-- Asked when narration is first recorded (Slide Show ▸ Record). -->
+  <key>NSMicrophoneUsageDescription</key>
+  <string>DeckTeX records your narration from the microphone while you rehearse a slide show.</string>
   <key>NSHighResolutionCapable</key>
   <true/>
   <key>NSSupportsAutomaticGraphicsSwitching</key>

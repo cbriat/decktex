@@ -48,7 +48,11 @@ pub static UI_COMMANDS: &[UiCommand] = &[
     },
     UiCommand { id: "view.grayscale", label: "Grayscale", params: "{on?: bool}" },
     UiCommand { id: "view.newWindow", label: "New Window", params: "{on?: bool, slide?: index, delta?: int}" },
-    UiCommand { id: "show.start", label: "Slide Show", params: "{from?: index, custom?: name, rehearse?: bool}" },
+    UiCommand {
+        id: "show.start",
+        label: "Slide Show",
+        params: "{from?: index, custom?: name, rehearse?: bool, record?: bool (rehearse and record narration: a take per slide from the microphone, saved as the slide's narration when the show ends)}",
+    },
     UiCommand {
         id: "show.presenter",
         label: "Presenter View",
@@ -60,6 +64,8 @@ pub static UI_COMMANDS: &[UiCommand] = &[
         params: "{swap?: bool} → {audience, presenter, moving} (the displays of a show with Presenter View on two displays; null without one)",
     },
     UiCommand { id: "show.keepCursor", label: "Keep Mouse Cursor Visible", params: "{on?: bool}" },
+    UiCommand { id: "narration.devices", label: "Microphones", params: "{} → {available, devices: [{name, default, chosen}]}" },
+    UiCommand { id: "narration.device", label: "Microphone", params: "{name?: device name (none: the system's default)}" },
     UiCommand { id: "show.detailMarks", label: "Mark Slides That Have Detail Slides", params: "{on?: bool}" },
     UiCommand { id: "show.end", label: "End Show", params: "{}" },
     UiCommand { id: "animation.preview", label: "Preview Animations", params: "{on?: bool, from?: effect index}" },

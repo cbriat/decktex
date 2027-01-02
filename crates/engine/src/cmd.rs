@@ -21,6 +21,7 @@ pub mod code;
 pub mod footnote;
 pub mod media;
 pub mod merge;
+pub mod narration;
 pub mod navigation;
 pub mod outline;
 pub mod overlay;
@@ -188,6 +189,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(code::specs());
         v.extend(footnote::specs());
         v.extend(outline::specs());
+        v.extend(narration::specs());
         v.extend(navigation::specs());
         v.extend(smartart::specs());
         v.extend(shape::specs());

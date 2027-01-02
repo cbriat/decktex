@@ -1,10 +1,14 @@
 use super::{Icon, SlideApp, json};
 use craft::keymap::CommandRef;
 use craft::menu::ribbon::{RibbonGroup, RibbonRow};
-use craft::ui::buttons::{Arrangement, Button, ToggleButton};
+use craft::ui::buttons::{Arrangement, Button, SplitButton, SplitMenu, ToggleButton};
 use craft::ui::choice::Checkbox;
-use craft::ui::contract::{Bind, Props as _, Show as _, ShowContainer as _, TooltipSpec};
+use craft::ui::contract::{Bind, PopupKind, Props as _, Show as _, ShowContainer as _, TooltipSpec, Trigger};
+use craft::ui::controls::disclosure::DisclosureGlyph;
+use craft::ui::display::Divider;
 use craft::ui::layout_components::Stack;
+use craft::ui::menu::{Menu, MenuItem};
+use egui::Ui;
 
 /// Opens the slide show's start, setup, rehearsal and playback controls.
 pub(crate) fn slide_show(app: &mut SlideApp, row: &mut RibbonRow<'_>) {
@@ -47,12 +51,18 @@ pub(crate) fn slide_show(app: &mut SlideApp, row: &mut RibbonRow<'_>) {
             .label(crate::i18n::t_flat("Rehearse Timings"))
             .arrangement(Arrangement::Stacked)
             .show(ui);
-        Button::new(tl!("Record"))
+        if app.services.microphone.is_some() {
+            SplitButton::<()>::command(
+                CommandRef::with_params("show.start", json!({"record": true})),
+                SplitMenu::Body(Box::new(|ui, _| narration_menu(app, ui, true))),
+            )
+            .label(tl!("Record"))
             .icon(Icon::Record.id())
             .arrangement(Arrangement::Stacked)
-            .enabled(false)
-            .tooltip(TooltipSpec::new(tl!("Record")).disabled_text(tl!("Recording narration needs audio capture (coming soon)")))
             .show(ui);
+        } else {
+            no_microphone(ui);
+        }
     });
     row.group(RibbonGroup::new("slideShow.options", "Show Options", Icon::SetUpShow.id().into()), |ui| {
         Stack::new().show(ui, |ui, _| {
@@ -75,7 +85,50 @@ pub(crate) fn slide_show(app: &mut SlideApp, row: &mut RibbonRow<'_>) {
     });
 }
 
-/// Opens rehearsal recording and its help link.
+/// The Record button where no microphone can be reached (the web): disabled, saying why.
+fn no_microphone(ui: &mut Ui) {
+    Button::new(tl!("Record"))
+        .icon(Icon::Record.id())
+        .arrangement(Arrangement::Stacked)
+        .enabled(false)
+        .tooltip(TooltipSpec::new(tl!("Record")).disabled_text(tl!("Recording narration needs a microphone, and none can be reached here")))
+        .show(ui);
+}
+
+/// Recording narration: where to start (`starts`), the microphone to record from, and clearing
+/// what was recorded.
+fn narration_menu(app: &mut SlideApp, ui: &mut Ui, starts: bool) {
+    let current = app.session.active().map_or(0, |d| d.selection.slide);
+    if starts {
+        MenuItem::command(CommandRef::with_params("show.start", json!({"record": true}))).label(tl!("Record from Beginning")).show(ui);
+        MenuItem::command(CommandRef::with_params("show.start", json!({"record": true, "from": current})))
+            .label(tl!("Record from Current Slide"))
+            .show(ui);
+        Divider::horizontal().show(ui);
+    }
+    MenuItem::heading(tl!("Microphone")).show(ui);
+    let chosen = app.ui.narration_device.clone();
+    let devices = app.services.microphone.as_mut().map(|m| m.devices()).unwrap_or_default();
+    // The chosen device, or the default one while none is chosen or the chosen one is gone.
+    let chosen_here = chosen.as_ref().filter(|c| devices.iter().any(|(n, _)| n == *c));
+    for (name, default) in &devices {
+        let on = chosen_here.map_or(*default, |c| c == name);
+        let label = if *default { crate::i18n::fmt(tl!("{device} (system default)"), &[("device", name)]) } else { name.clone() };
+        if MenuItem::new(label).check(on).show(ui).ran {
+            let _ = app.run("narration.device", json!({"name": name}));
+        }
+    }
+    if devices.is_empty() {
+        MenuItem::new(tl!("No microphone found")).enabled(false).show(ui);
+    }
+    Divider::horizontal().show(ui);
+    MenuItem::command(CommandRef::with_params("slide.clearNarration", json!({"indices": [current]})))
+        .label(tl!("Clear Narration on Current Slide"))
+        .show(ui);
+    MenuItem::command(CommandRef::with_params("slide.clearNarration", json!({}))).label(tl!("Clear Narration on All Slides")).show(ui);
+}
+
+/// Opens narration recording and its help link.
 pub(crate) fn record(app: &mut SlideApp, row: &mut RibbonRow<'_>) {
     row.group(RibbonGroup::new("record.start", "Start", Icon::Record.id().into()), |ui| {
         Button::new(tl!("Cameo"))
@@ -84,17 +137,28 @@ pub(crate) fn record(app: &mut SlideApp, row: &mut RibbonRow<'_>) {
             .enabled(false)
             .tooltip(TooltipSpec::new(tl!("Cameo")).disabled_text(tl!("Camera capture is not available yet")))
             .show(ui);
-        Button::command(CommandRef::with_params("show.start", json!({"rehearse": true})))
+        // With a microphone these record narration; without one they rehearse the timings.
+        let mic = app.services.microphone.is_some();
+        Button::command(CommandRef::with_params("show.start", json!({"rehearse": true, "record": mic})))
             .icon(Icon::PlayFromStart.id())
             .label(crate::i18n::t_flat("From Beginning"))
             .arrangement(Arrangement::Stacked)
             .show(ui);
         let from = app.session.active().map_or(0, |d| d.selection.slide);
-        Button::command(CommandRef::with_params("show.start", json!({"from": from, "rehearse": true})))
+        Button::command(CommandRef::with_params("show.start", json!({"from": from, "rehearse": true, "record": mic})))
             .icon(Icon::PlayFromCurrent.id())
             .label(crate::i18n::t_flat("From Current Slide"))
             .arrangement(Arrangement::Stacked)
             .show(ui);
+        if mic {
+            let button = Button::new(tl!("Microphone"))
+                .icon(Icon::Audio.id())
+                .arrangement(Arrangement::Stacked)
+                .trailing_icon(DisclosureGlyph::menu_button())
+                .popup(PopupKind::Menu)
+                .show(ui);
+            Menu::new(tl!("Microphone")).opened_by(&button.response, Trigger::Click).show(ui, |ui, _| narration_menu(app, ui, false));
+        }
     });
     row.group(RibbonGroup::new("record.help", "Learn More", Icon::Help.id().into()), |ui| {
         if Button::new(crate::i18n::t_flat("Learn More")).icon(Icon::Help.id()).arrangement(Arrangement::Stacked).show(ui).clicked() {
