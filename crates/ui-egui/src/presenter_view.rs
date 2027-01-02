@@ -88,6 +88,9 @@ pub struct PresenterModel<'a> {
     pub pen_color: egui::Color32,
     /// The deck's laser colour.
     pub laser_color: egui::Color32,
+    /// Where the current slide is in its stack ([`deckcraft_model::detail_stack`]): its main
+    /// slide, its place under it (0: the main slide) and how many detail slides there are.
+    pub stack: (usize, usize, usize),
 }
 
 /// Shows presenter pictures, notes and controls.
@@ -271,6 +274,25 @@ fn pictures_and_notes(ui: &mut egui::Ui, model: &PresenterModel<'_>, aspect: f32
                 let position =
                     WordTemplate::new(template.as_str()).fill(&[("n", &model.slide.saturating_add(1).to_string()), ("N", &model.total.to_string())]);
                 Text::new(position).shade(Shade::Muted).show(ui);
+                // Detail slides: how many wait under this one (↓ goes through them, → passes them by), or
+                // which of them this is (← goes back up to the main slide).
+                let (main, place, count) = model.stack;
+                let stack = if place == 0 && count > 0 {
+                    let template = cx.env.resolve(&Word::plain(tl!("↓ {n} detail slides")).into());
+                    Some(WordTemplate::new(template.as_str()).fill(&[("n", &count.to_string())]))
+                } else if place > 0 {
+                    let template = cx.env.resolve(&Word::plain(tl!("Detail {k} of {n} · ← slide {m}")).into());
+                    Some(WordTemplate::new(template.as_str()).fill(&[
+                        ("k", &place.to_string()),
+                        ("n", &count.to_string()),
+                        ("m", &(main + 1).to_string()),
+                    ]))
+                } else {
+                    None
+                };
+                if let Some(stack) = stack {
+                    Text::new(stack).tone(craft::theme::variant::Tone::Accent).show(ui);
+                }
                 Button::command(ShowCommands::Next).label(Word::plain("Next ▶")).show(ui);
             });
         });

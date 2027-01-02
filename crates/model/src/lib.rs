@@ -712,6 +712,14 @@ pub fn main_slide(pres: &Presentation, i: usize) -> usize {
     k
 }
 
+/// Where slide `i` is in its stack: its main slide, its place under it (0 for the main slide
+/// itself, 1 for its first detail slide…) and how many detail slides the main slide has.
+pub fn detail_stack(pres: &Presentation, i: usize) -> (usize, usize, usize) {
+    let main = main_slide(pres, i);
+    let count = pres.slides.iter().skip(main + 1).take_while(|s| s.is_detail()).count();
+    (main, i.saturating_sub(main).min(count), count)
+}
+
 impl Slide {
     /// A detail slide belongs to the main slide above it, as the slides under a reveal.js slide
     /// do: the show's → and ← pass it by while ↓, Space and clicks still show it, the slide pane

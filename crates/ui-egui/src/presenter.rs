@@ -433,6 +433,7 @@ mod tests {
                                     pointer: None,
                                     pen_color: egui::Color32::RED,
                                     laser_color: egui::Color32::RED,
+                                    stack: (0, 0, 0),
                                 };
                                 presenter_body(ui, cx, &model, &mut trial.sent);
                             },

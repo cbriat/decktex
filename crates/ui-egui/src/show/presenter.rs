@@ -151,6 +151,7 @@ pub(super) fn presenter_pass(ui: &mut Ui, app: &mut crate::SlideApp, show: &mut 
                 pointer: show.remote_pointer().map(|p| unit(&p, size)),
                 pen_color: data_color(doc.show.pen_color),
                 laser_color: data_color(doc.show.laser_color),
+                stack: deckcraft_model::detail_stack(doc, show.state.slide),
                 slides: super::GridSource::Deck { doc, thumbs: &thumbs, source: &source },
             };
             ViewportWindow::new(Word::plain("Presenter View — DeckTeX"))

@@ -362,6 +362,23 @@ impl CanvasTool for ShowTool<'_> {
             );
             draw.data_fill(&PaintShape::Circle(at, LASER_DOT_RADIUS), DataColor::new(color));
         }
+        // A slide with detail slides under it (or more of them below this one): a small, quiet ↓ at
+        // the corner of the slide, when the presenter asked for it.
+        let (_, place, count) = deckcraft_model::detail_stack(self.doc, self.show.state.slide);
+        if self.show.detail_marks
+            && place < count
+            && !self.show.ended
+            && self.show.blank.is_none()
+            && !self.show.grid
+            && let Some(style) = cx.style()
+        {
+            let picture = self.picture_rect(cx);
+            let side = (picture.height() * 0.045).clamp(14.0, 40.0);
+            let mark = Rect::from_min_size(picture.right_bottom() - vec2(side * 1.6, side * 1.6), vec2(side, side));
+            draw.surface_look(mark, &style.over_picture_surface(), &StateSet::default());
+            let arrow = TextRun::new("↓").role(TypeRole::BodyLarge).align(HAlign::Center).color(style.ink(Ink::OnDark));
+            draw.text(mark, &arrow);
+        }
         if self.show.zoom_arm && !self.show.grid {
             hint(draw, cx, words.zoom.as_str(), HintPlace::Top);
         }

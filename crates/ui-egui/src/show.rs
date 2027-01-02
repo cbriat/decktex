@@ -53,6 +53,8 @@ pub struct Show {
     pub rehearse: bool,
     /// Set Up Slide Show ▸ Keep mouse cursor visible: a still pointer is not hidden (#1445).
     pub keep_cursor: bool,
+    /// The audience sees a small ↓ on a slide with detail slides under it.
+    pub detail_marks: bool,
     timeline: Option<(usize, Timeline)>,
     step_start: f64,
     /// The incoming slide's first automatic step waits for its transition.
@@ -234,6 +236,7 @@ impl Show {
             autoplay: false,
             rehearse: false,
             keep_cursor: false,
+            detail_marks: false,
             timeline: None,
             step_start: 0.0,
             deferred_first_step: false,

@@ -549,3 +549,20 @@ fn hide_during_show_keeps_audio_hidden_while_playing() {
     assert!(!clip(true, false).hidden_during_show(false), "video, unflagged, idle");
     assert!(!clip(true, false).hidden_during_show(true), "video, unflagged, playing");
 }
+
+/// Detail slides 2 and 3 under slide 1, then a main slide: each slide's place in its stack.
+#[test]
+fn a_slide_knows_its_place_in_its_stack() {
+    let mut p = Presentation {
+        slides: (0..4).map(|i| std::sync::Arc::new(Slide { id: crate::SlideId(100 + i), ..Default::default() })).collect(),
+        ..Default::default()
+    };
+    for i in [1, 2] {
+        std::sync::Arc::make_mut(&mut p.slides[i]).set_detail(true);
+    }
+    assert_eq!(crate::detail_stack(&p, 0), (0, 0, 2), "a main slide with two details");
+    assert_eq!(crate::detail_stack(&p, 2), (0, 2, 2), "the second of them");
+    assert_eq!(crate::detail_stack(&p, 3), (3, 0, 0), "a main slide with none");
+    std::sync::Arc::make_mut(&mut p.slides[0]).set_detail(true);
+    assert_eq!(crate::main_slide(&p, 0), 0, "the first slide is always a main slide");
+}

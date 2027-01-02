@@ -37,6 +37,7 @@ pub(crate) mod setup_show {
             Param::new("na", tl!("Show without animation"), ParamKind::bool(show.without_animation)),
             Param::new("ut", tl!("Use timings, if present"), ParamKind::bool(show.use_timings)),
             Param::new("kc", tl!("Keep mouse cursor visible"), ParamKind::bool(app.ui.show_keep_cursor)),
+            Param::new("dm", tl!("Mark slides that have detail slides"), ParamKind::bool(app.ui.show_detail_marks)),
             Param::new("custom", tl!("Slides"), ParamKind::choice(shows, Some(show.custom_show.unwrap_or_default()))),
         ];
         HostedParamDialog::new(ctx, "setupShow", DialogFields::new(), move |fields| {
@@ -60,7 +61,8 @@ pub(crate) mod setup_show {
                 "useTimings": fields.bool("ut"), "custom": fields.text("custom"),
             }),
         )?;
-        app.run("show.keepCursor", json!({"on": fields.bool("kc")})).map(|_| ())
+        app.run("show.keepCursor", json!({"on": fields.bool("kc")}))?;
+        app.run("show.detailMarks", json!({"on": fields.bool("dm")})).map(|_| ())
     }
 }
 
