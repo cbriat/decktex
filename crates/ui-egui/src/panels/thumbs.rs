@@ -1,6 +1,6 @@
 //! Slide and master thumbnails, their selection, section actions and context menu.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use craft::behavior::{IconId, Selection, SelectionModel as _, keyed};
 use craft::ui::contract::overlay::Anchor;
@@ -12,7 +12,10 @@ use craft::ui::list::{List, ListRow, ThumbAspect, ThumbSize};
 use craft::ui::menu::{Menu, MenuItem};
 use craft::ui::runtime::commands::{CommandRef, CommandState, Commands as _, EditCommands};
 use craft::ui::runtime::env::{Env, Label};
-use craft::ui::tile_grid::{CaptionPlace, ColumnRule, GridEvent, HeaderScroll, PictureEdge, TailRow, Tile, TileGrid, TileGroup, TileMark};
+use craft::ui::tile_grid::{
+    BadgeKind, BadgeSlot, CaptionPlace, ColumnRule, GridEvent, HeaderScroll, PictureEdge, TailRow, Tile, TileBadge, TileGrid, TileGroup, TileMark,
+    TilePartEvent,
+};
 use deckcraft_engine::Target;
 use egui::{Response, Ui};
 use serde_json::json;
@@ -33,6 +36,9 @@ craft::ui::words! {
         detail_of: template "panels.detailOf" = "Detail of slide {number}";
         make_detail: plain = "Make Detail Slide";
         make_main: plain = "Make Main Slide";
+        fold_details: plain = "Fold Detail Slides";
+        unfold_details: plain = "Show Detail Slides";
+        details_folded: template "panels.detailsFolded" = "{count} detail slides folded";
         slide_menu: plain = "Slide";
         section_menu: plain = "Section";
         layout: plain = "Layout";
@@ -74,6 +80,19 @@ pub(crate) fn body(app: &mut SlideApp, ui: &mut Ui, cx: &mut BodyCx<'_>) {
     let pictures = DeckThumbs::new(doc.clone(), app.ui.grayscale);
     let aspect = ThumbAspect::from_ratio((doc.slide_size.width / doc.slide_size.height) as f32);
     let index: HashMap<_, _> = doc.slides.iter().enumerate().map(|(at, slide)| (u64::from(slide.id.0), at)).collect();
+    // Detail slides fold under their main slide: a folded main slide's details are left out of the
+    // list (those of the slide being edited stay), and the main slide says how many there are.
+    let details_count = |m: usize| doc.slides.iter().skip(m + 1).take_while(|slide| slide.is_detail()).count();
+    let current_main =
+        current.and_then(|key| index.get(&key)).filter(|&&at| at > 0 && doc.slides[at].is_detail()).map(|&at| deckcraft_model::main_slide(&doc, at));
+    let folded_mains: HashSet<usize> = (0..doc.slides.len())
+        .filter(|&m| Some(m) != current_main && details_count(m) > 0 && app.sorter.details_folded.contains(&(uid, doc.slides[m].id.0)))
+        .collect();
+    let shown: Vec<usize> = (0..doc.slides.len())
+        .filter(|&at| !folded_mains.contains(&deckcraft_model::main_slide(&doc, at)) || deckcraft_model::main_slide(&doc, at) == at)
+        .collect();
+    let shown_slides: Vec<std::sync::Arc<deckcraft_model::Slide>> = shown.iter().filter_map(|&at| doc.slides.get(at).cloned()).collect();
+    let pos_of = |at: usize| shown.partition_point(|&i| i < at);
     let mut starts = BTreeMap::new();
     for (si, section) in doc.sections.iter().enumerate() {
         if let Some(at) = section.slides.first().and_then(|id| index.get(&u64::from(id.0))) {
@@ -92,11 +111,12 @@ pub(crate) fn body(app: &mut SlideApp, ui: &mut Ui, cx: &mut BodyCx<'_>) {
             let count = cx.format().integer(section.slides.len() as u64);
             let title = words.section.fill(&[("name", section.name.as_str()), ("count", count.as_str())]);
             let open = fold(si).is_none_or(|key| !app.sorter.collapsed.contains(&key));
-            TileGroup::new(SECTION_KEYS + si as u64, at, end - at, title).open(open)
+            let (from, to) = (pos_of(at), pos_of(end));
+            TileGroup::new(SECTION_KEYS + si as u64, from, to - from, title).open(open)
         })
         .collect();
     let tail = [TailRow::new(NEW_SLIDE, words.new_slide.clone())];
-    let source = keyed(&doc.slides, |slide: &std::sync::Arc<deckcraft_model::Slide>| u64::from(slide.id.0));
+    let source = keyed(&shown_slides, |slide: &std::sync::Arc<deckcraft_model::Slide>| u64::from(slide.id.0));
     // Measuring does not consume app requests. A real pass takes the reveal once; a second pass only applies its own events.
     let reveal = if craft::ui::runtime::measure::active(ui.ctx()) { None } else { app.slide_reveal.take().map(|id| u64::from(id.0)) };
     cx.publish(EditCommands::SelectAll, CommandState::new().enabled(!doc.slides.is_empty()));
@@ -130,6 +150,27 @@ pub(crate) fn body(app: &mut SlideApp, ui: &mut Ui, cx: &mut BodyCx<'_>) {
             let main = cx.format().integer((deckcraft_model::main_slide(&doc, index[key]) + 1) as u64);
             tile = tile.mark(TileMark::new(crate::icons::Icon::IncreaseIndent.id(), words.detail_of.fill(&[("number", &main)])));
         }
+        // A main slide with detail slides: fold them away or show them again; folded, it says how many.
+        let details = if slide.is_detail() && index[key] > 0 { 0 } else { details_count(index[key]) };
+        if details > 0 {
+            let folded = folded_mains.contains(&index[key]);
+            let count = cx.format().integer(details as u64);
+            if folded {
+                let tip = words.details_folded.fill(&[("count", &count)]);
+                tile = tile.badge(TileBadge::new(
+                    BadgeSlot::EndBottom,
+                    BadgeKind::Text(format!("+{count}").into()),
+                    craft::theme::variant::Tone::Accent,
+                    Some(tip.into()),
+                ));
+            }
+            let (icon, name) = if folded {
+                (crate::icons::Icon::Expand, words.unfold_details.clone())
+            } else {
+                (crate::icons::Icon::Collapse, words.fold_details.clone())
+            };
+            tile = tile.action_named(icon.id(), CommandRef::with_params("view.foldDetails", json!({"id": key, "fold": !folded})), name);
+        }
         if !slide.animations.is_empty() || slide.transition.as_ref().is_some_and(|transition| transition.kind != "none") {
             tile = tile.mark(TileMark::new(IconId::new("star_filled"), words.has_animation.clone()));
         }
@@ -147,6 +188,9 @@ pub(crate) fn body(app: &mut SlideApp, ui: &mut Ui, cx: &mut BodyCx<'_>) {
             CollectionEvent::Picked { key, .. } => {
                 let _ = app.run("slide.go", json!({"id": key}));
             }
+            CollectionEvent::Item(key, TilePartEvent::Action(0)) => {
+                let _ = app.run("view.foldDetails", json!({"id": key}));
+            }
             CollectionEvent::Activate(NEW_SLIDE) => {
                 let _ = app.run("slide.new", json!({}));
             }
@@ -162,7 +206,8 @@ pub(crate) fn body(app: &mut SlideApp, ui: &mut Ui, cx: &mut BodyCx<'_>) {
                     // The outline includes headers; slide.move counts only the slides left after removing every moved key.
                     let grid = TileGrid::new(words.slides.clone()).groups(&groups).collapsible().tail(&tail);
                     if let Some(movement) = grid.tile_reorder(&source, movement) {
-                        let _ = app.run("slide.move", json!({"ids": movement.keys, "to": movement.to}));
+                        let (ids, to) = move_in_deck(&doc, &shown, &folded_mains, &movement.keys, movement.to);
+                        let _ = app.run("slide.move", json!({"ids": ids, "to": to}));
                     }
                 }
             }
@@ -220,6 +265,23 @@ pub(crate) fn body(app: &mut SlideApp, ui: &mut Ui, cx: &mut BodyCx<'_>) {
 
 /// Shows the menu for a slide id, preserving a selection that already contains it. `anchor` places a menu the control
 /// protocol asked for.
+/// A move among the slides the list shows as a move among all of them: a folded main slide takes
+/// its detail slides along, and `to` counts the slides left once the moved ones are out.
+fn move_in_deck(doc: &deckcraft_model::Presentation, shown: &[usize], folded: &HashSet<usize>, keys: &[u64], to: usize) -> (Vec<u64>, usize) {
+    let mut moved: Vec<usize> = keys.iter().filter_map(|key| doc.slides.iter().position(|slide| u64::from(slide.id.0) == *key)).collect();
+    for m in moved.clone() {
+        if folded.contains(&m) {
+            moved.extend((m + 1..doc.slides.len()).take_while(|&at| doc.slides.get(at).is_some_and(|slide| slide.is_detail())));
+        }
+    }
+    moved.sort_unstable();
+    moved.dedup();
+    let left_shown: Vec<usize> = shown.iter().copied().filter(|at| !moved.contains(at)).collect();
+    let left_all: Vec<usize> = (0..doc.slides.len()).filter(|at| !moved.contains(at)).collect();
+    let to = left_shown.get(to).and_then(|target| left_all.iter().position(|at| at == target)).unwrap_or(left_all.len());
+    (moved.iter().filter_map(|&at| doc.slides.get(at).map(|slide| u64::from(slide.id.0))).collect(), to)
+}
+
 pub(crate) fn slide_menu(ui: &mut Ui, app: &mut SlideApp, key: u64, opener: &Response, anchor: Option<Anchor>) {
     let Some(state) = app.session.active() else { return };
     let Some(at) = state.doc.slides.iter().position(|slide| u64::from(slide.id.0) == key) else {
@@ -295,6 +357,19 @@ pub(crate) fn slide_menu(ui: &mut Ui, app: &mut SlideApp, key: u64, opener: &Res
         if MenuItem::new(label).enabled(at > 0).show(ui).ran {
             let _ = app.run("slide.detail", json!({}));
             cx.request_close();
+        }
+        // A main slide with detail slides: fold them away in this list, or show them again.
+        let folding = app.session.active().and_then(|state| {
+            let has_details = state.doc.slides.get(at).is_some_and(|slide| !slide.is_detail() || at == 0)
+                && state.doc.slides.get(at + 1).is_some_and(|slide| slide.is_detail());
+            has_details.then(|| app.sorter.details_folded.contains(&(state.uid, key as u32)))
+        });
+        if let Some(folded) = folding {
+            let label = if folded { words.unfold_details.clone() } else { words.fold_details.clone() };
+            if MenuItem::new(label).show(ui).ran {
+                let _ = app.run("view.foldDetails", json!({"id": key, "fold": !folded}));
+                cx.request_close();
+            }
         }
     });
     if out.closed.is_some() && requested {
@@ -516,6 +591,44 @@ mod tests {
     }
 
     /// A section's disclosure folds its slides out of the pane and back, and the Slide Sorter keeps the same fold.
+    /// A main slide's detail slides fold away in the list and come back; a detail slide being
+    /// edited stays in view.
+    #[test]
+    fn detail_slides_fold_under_their_main_slide() -> Result<(), String> {
+        let mut session = slides(4)?;
+        for at in [1, 2] {
+            session.execute("slide.detail", &json!({"index": at, "detail": true})).map_err(|error| error.to_string())?;
+        }
+        session.execute("slide.go", &json!({"index": 0})).map_err(|error| error.to_string())?;
+        let main = deck_id(&session, 0)?;
+        let mut h = editor(session, 1600.0);
+        // (A tile's name starts with its number; a mark, such as a detail slide's, follows it.)
+        let shown = |h: &Harness<'static, Framed>, number: usize| {
+            h.query_all_by_role(Role::ListItem).any(|node| {
+                node.accesskit_node()
+                    .label()
+                    .is_some_and(|label| label.split(|c: char| !c.is_ascii_digit()).next() == Some(number.to_string().as_str()))
+            })
+        };
+        assert!((1..=4).all(|n| shown(&h, n)), "all slides at first");
+        h.state_mut().run("view.foldDetails", json!({"id": main})).map_err(|error| error.to_string())?;
+        h.run_steps(3);
+        assert!(shown(&h, 1) && !shown(&h, 2) && !shown(&h, 3) && shown(&h, 4), "folded: the details are out of the list");
+        assert!(h.query_all_by_label_contains("2 detail slides folded").next().is_some(), "the main slide says how many");
+        h.state_mut().run("slide.go", json!({"index": 2})).map_err(|error| error.to_string())?;
+        h.run_steps(3);
+        assert!(shown(&h, 3), "the detail slide being edited shows");
+        h.state_mut().run("slide.go", json!({"index": 0})).map_err(|error| error.to_string())?;
+        h.state_mut().run("view.foldDetails", json!({"id": main})).map_err(|error| error.to_string())?;
+        h.run_steps(3);
+        assert!((1..=4).all(|n| shown(&h, n)), "unfolded: all back");
+        Ok(())
+    }
+
+    fn deck_id(session: &Session, at: usize) -> Result<u32, String> {
+        session.active().and_then(|state| state.doc.slides.get(at)).map(|slide| slide.id.0).ok_or_else(|| "no such slide".into())
+    }
+
     #[test]
     fn a_section_folds_here_and_in_the_sorter() -> Result<(), String> {
         let mut session = slides(4)?;

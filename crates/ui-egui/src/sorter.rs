@@ -53,6 +53,8 @@ craft::ui::words! {
 pub struct State {
     /// Fold keys follow a section's first slide across section moves; empty sections stay open.
     pub collapsed: HashSet<(u64, u32)>,
+    /// Main slides whose detail slides are folded away in the slide list, by (document, main slide).
+    pub details_folded: HashSet<(u64, u32)>,
     /// A section whose title the next pass opens for editing, set by the automation interface.
     pub renaming: Option<usize>,
 }

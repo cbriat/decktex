@@ -206,6 +206,26 @@ impl SlideApp {
                 self.ui.ribbon_collapsed = false;
             }
             "view.collapseRibbon" => self.ui.ribbon_collapsed = !self.ui.ribbon_collapsed,
+            "view.foldDetails" => {
+                // A main slide's detail slides folded away in the slide list, or shown again.
+                let st = self.session.active().ok_or("no presentation open")?;
+                let uid = st.uid;
+                let id = match p.get("id").and_then(Value::as_u64) {
+                    Some(id) => u32::try_from(id).map_err(|_| "`id` is not a slide id")?,
+                    None => {
+                        let main = deckcraft_model::main_slide(&st.doc, st.selection.slide);
+                        st.doc.slides.get(main).map(|slide| slide.id.0).ok_or("no slide")?
+                    }
+                };
+                let key = (uid, id);
+                let fold = p.get("fold").and_then(Value::as_bool).unwrap_or(!self.sorter.details_folded.contains(&key));
+                if fold {
+                    self.sorter.details_folded.insert(key);
+                } else {
+                    self.sorter.details_folded.remove(&key);
+                }
+                return Ok(json!({"folded": fold}));
+            }
             "view.dark" => {
                 let on = self.flag(p, self.ui.brightness == crate::Brightness::Dark);
                 self.ui.brightness = if on { crate::Brightness::Dark } else { crate::Brightness::Light };
@@ -229,6 +249,13 @@ impl SlideApp {
                     return Ok(json!({"on": false, "window": false}));
                 }
                 return Ok(json!({"on": self.ui.presenter_view, "window": !cfg!(target_arch = "wasm32") || self.services.presenter.is_some()}));
+            }
+            "show.detailMarks" => {
+                self.ui.show_detail_marks = self.flag(p, self.ui.show_detail_marks);
+                if let Some(s) = self.show.as_mut() {
+                    s.detail_marks = self.ui.show_detail_marks;
+                }
+                return Ok(json!({"on": self.ui.show_detail_marks}));
             }
             "show.keepCursor" => {
                 self.ui.show_keep_cursor = self.flag(p, self.ui.show_keep_cursor);
