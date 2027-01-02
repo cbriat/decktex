@@ -36,6 +36,14 @@
        Apple silicon and has the Metal feature set wgpu targets. -->
   <key>LSMinimumSystemVersion</key>
   <string>11.0</string>
+  <!-- An app opened from Finder, the Dock or Spotlight gets only /usr/bin:/bin:/usr/sbin:/sbin,
+       where the TeX engine finds no TeX Live (MacTeX links its programs in /Library/TeX/texbin),
+       so every equation and LaTeX box stayed empty. Started from a terminal, it has the shell's. -->
+  <key>LSEnvironment</key>
+  <dict>
+    <key>PATH</key>
+    <string>/Library/TeX/texbin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
   <!-- Asked when narration is first recorded (Slide Show ▸ Record). -->
   <key>NSMicrophoneUsageDescription</key>
   <string>DeckTeX records your narration from the microphone while you rehearse a slide show.</string>
