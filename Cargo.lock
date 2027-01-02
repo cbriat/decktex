@@ -2579,6 +2579,7 @@ name = "deckcraft"
 version = "0.21.0"
 dependencies = [
  "chrono",
+ "core-graphics",
  "cpal",
  "craft",
  "craft-nightly",
@@ -2591,6 +2592,8 @@ dependencies = [
  "egui",
  "image",
  "log",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
  "rfd",
  "serde_json",
  "thiserror 2.0.21",

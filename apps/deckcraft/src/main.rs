@@ -27,6 +27,8 @@ mod display;
 #[cfg(any(target_os = "macos", test))]
 mod install_location;
 mod launch_profile;
+#[cfg(any(target_os = "macos", windows))]
+mod monitors;
 mod nightly_session;
 mod platform_dir;
 mod process_identity;
@@ -308,6 +310,17 @@ fn report_launch_profile_error(error: &str) {
 /// The log folder's name in the profile (and the config folder), which the profile check expects.
 pub(crate) const LOG_DIR: &str = "logs";
 
+/// No automatic window tabs: with "Prefer tabs when opening documents" (System Settings ▸ Desktop &
+/// Dock) on "Always", or on "In Full Screen" as it is by default, AppKit attaches Presenter View
+/// to the main window as a tab, and the show's screen takes it along. Called before any window
+/// opens, on the main thread.
+#[cfg(target_os = "macos")]
+fn no_automatic_window_tabs() {
+    if let Some(mtm) = objc2::MainThreadMarker::new() {
+        objc2_app_kit::NSWindow::setAllowsAutomaticWindowTabbing(false, mtm);
+    }
+}
+
 fn main() -> eframe::Result {
     // A relaunch of this executable as the TeX engine's worker process (LaTeX boxes).
     if let Some(code) = deckcraft_engine::tex_worker_entry() {
@@ -316,6 +329,8 @@ fn main() -> eframe::Result {
     // Before the first frame: slides drawn before the fonts arrive would keep the fallback face.
     deckcraft_engine::load_tex_fonts(true);
     let Some(arguments) = prepare_launch() else { return Ok(()) };
+    #[cfg(target_os = "macos")]
+    no_automatic_window_tabs();
     let nightly = launch_profile::current().is_nightly();
     // Nightly session health: the record names this window's owner and survives an abnormal end.
     let (watch, session_unavailable) = nightly_session::Session::begin_with_health(
@@ -452,8 +467,21 @@ fn main() -> eframe::Result {
             let _ = context.set(ctx.clone());
             #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd", target_os = "dragonfly"))]
             let window_system = embed::listed_monitors(cc);
-            #[cfg(not(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd", target_os = "dragonfly")))]
-            // PLAN: plan error: SystemWindows is craft::window::system::SystemWindows, supplied by AppSpec, not craft::ui::runtime::SystemWindows.
+            // The displays connected, so a slide show puts Presenter View on a display of its own.
+            #[cfg(any(target_os = "macos", windows))]
+            let window_system = {
+                let _ = &spec.window_system;
+                monitors::window_system(cc)
+            };
+            #[cfg(not(any(
+                target_os = "linux",
+                target_os = "freebsd",
+                target_os = "openbsd",
+                target_os = "netbsd",
+                target_os = "dragonfly",
+                target_os = "macos",
+                windows
+            )))]
             let window_system = spec.window_system;
             let appearance_wake = wake.clone();
             let install = InstallSpec::new(spec.shell_info, window_system)

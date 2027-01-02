@@ -42,6 +42,11 @@ winsafe = { version = "0.0.29", features = ["user", "shell"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 craft = { workspace = true, features = ["platform-apple-events"] }
+# The displays connected (Core Graphics), for the slide show's Presenter View on its own display.
+core-graphics = "0.23"
+# No automatic window tabs: AppKit would attach Presenter View to the main window as a tab.
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSResponder", "NSWindow"] }
 
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 winit = { version = "0.30", default-features = false, features = ["x11"] }
