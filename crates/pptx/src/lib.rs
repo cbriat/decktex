@@ -525,11 +525,94 @@ fn apply_ole_vml_previews(
     }
 }
 
+/// A shape the reader kept for a picture whose image it could not read: nothing to draw.
+fn is_empty_picture(s: &Shape) -> bool {
+    matches!(s.kind, ShapeKind::Shape) && s.fill.is_none() && s.line.is_none() && s.text.as_ref().is_none_or(|t| t.is_empty())
+}
+
+fn has_empty_pictures(shapes: &[Shape]) -> bool {
+    shapes.iter().any(|s| match &s.kind {
+        ShapeKind::Group { children, .. } => has_empty_pictures(children),
+        _ => is_empty_picture(s),
+    })
+}
+
+/// The first empty picture named `name` among `shapes`, groups included.
+fn empty_picture_named<'a>(shapes: &'a mut [Shape], name: &str, depth: usize) -> Option<&'a mut Shape> {
+    if depth > 32 {
+        return None;
+    }
+    for s in shapes {
+        if s.name == name && is_empty_picture(s) {
+            return Some(s);
+        }
+        if let ShapeKind::Group { children, .. } = &mut s.kind
+            && let Some(found) = empty_picture_named(children, name, depth + 1)
+        {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn collect_pics<'a>(e: &'a craft_xml::El, out: &mut Vec<&'a craft_xml::El>, depth: usize) {
+    if depth > 32 {
+        return;
+    }
+    for c in e.elements() {
+        if c.local() == "pic" {
+            out.push(c);
+        } else {
+            collect_pics(c, out, depth + 1);
+        }
+    }
+}
+
+/// The largest SVG picture read back.
+const MAX_SVG_BYTES: u64 = 64 << 20;
+
+/// Keynote writes some pictures as SVG alone, without the PNG copy PowerPoint keeps beside it
+/// (`a:blip` with no image of its own, the SVG in its `asvg:svgBlip` extension). The shared
+/// reader needs that copy and keeps such a picture as an empty shape: its SVG becomes its image.
+fn apply_svg_only_pictures(pkg: &mut craft_opc::LazyPackage, part: &str, slide: &craft_xml::El, pres: &mut Presentation, i: usize) {
+    let mut pics = Vec::new();
+    collect_pics(slide, &mut pics, 0);
+    let rels = pkg.rels(part).unwrap_or_default();
+    for pic in pics {
+        let Some(name) = pic.path(&[craft_xml::Local("nvPicPr"), craft_xml::Local("cNvPr")]).and_then(|c| c.attr_local("name")) else { continue };
+        let Some(blip) = pic.path(&[craft_xml::Local("blipFill"), craft_xml::Local("blip")]) else { continue };
+        if blip.attr_local("r:embed").is_some_and(|r| !r.trim().is_empty()) {
+            continue;
+        }
+        let Some(rid) = blip.find(craft_xml::Local("svgBlip")).and_then(|svg| svg.attr_local("r:embed")) else { continue };
+        let Some(target) = rels.target(rid).map(str::to_string) else { continue };
+        let Ok(Some(data)) = pkg.read_limited(&target, MAX_SVG_BYTES) else { continue };
+        let head = String::from_utf8_lossy(data.get(..data.len().min(4096)).unwrap_or_default()).to_ascii_lowercase();
+        if !head.contains("<svg") {
+            continue;
+        }
+        let file = target.rsplit('/').next().unwrap_or("image.svg").to_owned();
+        let Some(slide_arc) = pres.slides.get(i) else { return };
+        let mut shapes_copy = slide_arc.shapes.clone();
+        if empty_picture_named(&mut shapes_copy, name, 0).is_none() {
+            continue;
+        }
+        let Some(media) = pres.add_media(&file, "image/svg+xml", data) else { continue };
+        if let Some(shape) = empty_picture_named(&mut shapes_copy, name, 0) {
+            shape.kind = ShapeKind::Picture { fill: deckcraft_model::style::PictureFill { media, ..Default::default() } };
+        }
+        if let Some(slide_arc) = pres.slides.get_mut(i) {
+            std::sync::Arc::make_mut(slide_arc).shapes = shapes_copy;
+        }
+    }
+}
+
 fn post_import_timing(bytes: &[u8], pres: &mut Presentation) {
     let need_builds = has_unfolded_paragraph_builds(pres);
     let need_media = pres.slides.iter().any(|s| has_media_shapes(&s.shapes));
     let need_ole = pres.slides.iter().any(|s| has_unpreviewed_ole_shapes(&s.shapes));
-    if !need_builds && !need_media && !need_ole {
+    let need_svg = pres.slides.iter().any(|s| has_empty_pictures(&s.shapes));
+    if !need_builds && !need_media && !need_ole && !need_svg {
         return;
     }
     let Ok(mut pkg) = craft_opc::LazyPackage::open(bytes, &craft_pptx::LIMITS) else {
@@ -561,6 +644,9 @@ fn post_import_timing(bytes: &[u8], pres: &mut Presentation) {
         let Ok(se) = craft_drawingml::xmlx::parse(&sb) else { continue };
         if need_ole && pres.slides.get(i).is_some_and(|sl| has_unpreviewed_ole_shapes(&sl.shapes)) {
             apply_ole_vml_previews(&mut pkg, &types, &target, &se, pres, i);
+        }
+        if need_svg && pres.slides.get(i).is_some_and(|sl| has_empty_pictures(&sl.shapes)) {
+            apply_svg_only_pictures(&mut pkg, &target, &se, pres, i);
         }
         let Some(slide_arc) = pres.slides.get_mut(i) else { break };
         let Some(timing) = se.child(craft_xml::Local("timing")) else { continue };
